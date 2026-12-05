@@ -194,7 +194,7 @@ async function extractCloudFileIds(jsonlFilePaths) {
       continue;
     }
 
-    const collectionName = path.basename(filePath, '.jsonl');
+    const collectionName = path.basename(filePath, '.json');
     const isHistoryLogCollection = skipCollections.has(collectionName);
     const input = fs.createReadStream(filePath, { encoding: 'utf8' });
     const rl = readline.createInterface({ input, crlfDelay: Infinity });
@@ -275,18 +275,81 @@ async function runWithConcurrency(items, concurrency, worker) {
 }
 
 /**
- * 功能：将导出的数据库工作目录打包为 .tar.gz 压缩包
- * @param {string} sourceDir 源目录
- * @param {string} archivePath 目标压缩包完整路径
- * @returns {number} 压缩包字节大小
- * @throws {Error} 打包失败时抛出
+ * 功能：判断文件名是否为本工具生成的数据库归档压缩包
+ * @param {string} fileName 文件名
+ * @returns {boolean} 是否为归档压缩包
  */
-function createTarGzArchive(sourceDir, archivePath) {
-  fs.mkdirSync(path.dirname(archivePath), { recursive: true });
-  execFileSync('tar', ['-czf', archivePath, '-C', sourceDir, '.'], {
+function isBackupArchiveFile(fileName) {
+  return fileName.endsWith('.zip') || fileName.endsWith('.tar.gz');
+}
+
+/**
+ * 功能：将导出的数据库工作目录打包为压缩包（优先输出 Windows 一次解压的 .zip，缺失工具时自动降级 .tar.gz）
+ * @param {string} sourceDir 源目录
+ * @param {string} basePathWithoutExt 不含扩展名的目标归档路径
+ * @returns {{archivePath: string, archiveSize: number, extension: string}} 归档文件信息
+ * @throws {Error} 所有打包方式均失败时抛出
+ */
+function createBackupArchive(sourceDir, basePathWithoutExt) {
+  fs.mkdirSync(path.dirname(basePathWithoutExt), { recursive: true });
+  const zipPath = `${basePathWithoutExt}.zip`;
+
+  // 若当天重复执行，先移除旧 zip 避免 zip 命令追加合并旧文件
+  if (fs.existsSync(zipPath)) {
+    fs.unlinkSync(zipPath);
+  }
+
+  // 方式 1：优先使用系统 zip 命令
+  try {
+    execFileSync('zip', ['-rq', zipPath, '.'], {
+      cwd: sourceDir,
+      stdio: 'pipe'
+    });
+    return {
+      archivePath: zipPath,
+      archiveSize: fs.statSync(zipPath).size,
+      extension: '.zip'
+    };
+  } catch (_) {
+    // 系统未安装 zip 时继续尝试 python3 内置 zipfile
+  }
+
+  // 方式 2：使用 Linux/宝塔自带 python3 内置 zipfile 模块打包 .zip
+  try {
+    const pyScript = [
+      'import os, sys, zipfile',
+      'src, dst = sys.argv[1], sys.argv[2]',
+      'with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zf:',
+      '    for root, _, files in os.walk(src):',
+      '        for name in sorted(files):',
+      '            full = os.path.join(root, name)',
+      '            zf.write(full, os.path.relpath(full, src))'
+    ].join('\n');
+    execFileSync('python3', ['-c', pyScript, sourceDir, zipPath], {
+      stdio: 'pipe'
+    });
+    return {
+      archivePath: zipPath,
+      archiveSize: fs.statSync(zipPath).size,
+      extension: '.zip'
+    };
+  } catch (_) {
+    // 清理可能残留的空文件后降级使用 tar.gz
+    try {
+      if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath);
+    } catch (__) {}
+  }
+
+  // 方式 3：兜底使用 tar.gz
+  const tarGzPath = `${basePathWithoutExt}.tar.gz`;
+  execFileSync('tar', ['-czf', tarGzPath, '-C', sourceDir, '.'], {
     stdio: 'pipe'
   });
-  return fs.statSync(archivePath).size;
+  return {
+    archivePath: tarGzPath,
+    archiveSize: fs.statSync(tarGzPath).size,
+    extension: '.tar.gz'
+  };
 }
 
 /**
@@ -301,7 +364,7 @@ function pruneDailyArchives(dbDir, retentionDays) {
   }
 
   const cutoffTime = Date.now() - retentionDays * 24 * 60 * 60 * 1000;
-  const files = fs.readdirSync(dbDir).filter((name) => name.endsWith('.tar.gz'));
+  const files = fs.readdirSync(dbDir).filter(isBackupArchiveFile);
   let deleted = 0;
 
   for (const name of files) {
@@ -332,7 +395,7 @@ function pruneMonthlyArchives(monthlyDir, maxCount) {
   }
 
   const files = fs.readdirSync(monthlyDir)
-    .filter((name) => name.endsWith('.tar.gz'))
+    .filter(isBackupArchiveFile)
     .sort()
     .reverse();
 
@@ -553,8 +616,8 @@ async function runBackup() {
     const exportedCloudTempPaths = [];
 
     for (const col of targetCollections) {
-      const localJsonlPath = path.join(tmpWorkDir, `${col.name}.jsonl`);
-      const cloudTempPath = `${WECHAT_API_CONSTANTS.TEMP_CLOUD_DIR}/${col.name}.jsonl`;
+      const localJsonlPath = path.join(tmpWorkDir, `${col.name}.json`);
+      const cloudTempPath = `${WECHAT_API_CONSTANTS.TEMP_CLOUD_DIR}/${col.name}.json`;
 
       try {
         if (col.count === 0) {
@@ -630,17 +693,21 @@ async function runBackup() {
       'utf8'
     );
 
-    const archivePath = path.join(dbDir, `db_${timeInfo.dateStr}.tar.gz`);
-    const archiveSize = createTarGzArchive(tmpWorkDir, archivePath);
-    report.archivePath = archivePath;
-    report.archiveSize = archiveSize;
-    console.log(`[backup] 数据库压缩归档完成: ${archivePath} (${formatBytes(archiveSize)})`);
+    const archiveResult = createBackupArchive(tmpWorkDir, path.join(dbDir, `db_${timeInfo.dateStr}`));
+    report.archivePath = archiveResult.archivePath;
+    report.archiveSize = archiveResult.archiveSize;
+    console.log(
+      `[backup] 数据库压缩归档完成: ${archiveResult.archivePath} (${formatBytes(archiveResult.archiveSize)})`
+    );
 
     // 每月 1 号额外保存一份月度归档
     if (config.backup.keepMonthlySnapshots && timeInfo.dayOfMonth === 1) {
       fs.mkdirSync(monthlyDir, { recursive: true });
-      const monthlyArchivePath = path.join(monthlyDir, `db_${timeInfo.monthStr}.tar.gz`);
-      fs.copyFileSync(archivePath, monthlyArchivePath);
+      const monthlyArchivePath = path.join(
+        monthlyDir,
+        `db_${timeInfo.monthStr}${archiveResult.extension}`
+      );
+      fs.copyFileSync(archiveResult.archivePath, monthlyArchivePath);
       console.log(`[backup] 已留存月度归档: ${monthlyArchivePath}`);
     }
 
