@@ -4,6 +4,7 @@
   "navigationBarBackgroundColor": "#ffffff",
   "enablePullDownRefresh": true,
   "backgroundColor": "#f9f9ff",
+  "backgroundTextStyle": "dark",
   "usingComponents": {
     "t-icon": "tdesign-miniprogram/icon/icon",
     "t-loading": "tdesign-miniprogram/loading/loading",

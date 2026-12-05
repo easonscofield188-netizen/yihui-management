@@ -11,6 +11,7 @@ const QUOTATION_COLLECTION = 'project_quotations';
 const CONFIG_COLLECTION = 'system_configs';
 const REVIEW_COLLECTION = 'config_review_requests';
 const NOTIFICATION_COLLECTION = 'notifications';
+const OPERATION_LOG_COLLECTION = 'operation_logs';
 const CATEGORY_REVIEW_TEMPLATE_ID = 'osXcvIp2RwA4HpYNqVienL9R3gq-PNw5iDe0LQprkok';
 const ADMIN_SUPER_ROLE = 'ADMIN_SUPER';
 const REVIEW_ROLE = 'ADMIN_REVIEW';
@@ -1251,6 +1252,13 @@ async function listQuotationIds(data, current) {
   };
 }
 
+/**
+ * 功能：物理删除项目报价单及其关联历史版本，同步清理独占云存储文件并记录精简操作日志
+ * @param {Object} data 请求参数（包含报价单 ids 数组）
+ * @param {Object} current 当前登录用户上下文
+ * @returns {Promise<Object>} 删除结果
+ * @throws {Error} 云存储清理或数据库删除失败时抛出
+ */
 async function deleteQuotations(data, current) {
   if (!MANAGE_ROLES.has(current.user.role)) {
     return { code: 403, message: '当前账号无删除项目报价权限' };
@@ -1287,63 +1295,45 @@ async function deleteQuotations(data, current) {
     .filter(item => !groupRecordIds.has(item._id) && item.status !== QUOTATION_STATUS.DELETED));
   const fileIds = Array.from(collectQuotationFileIds(recordsInGroups))
     .filter(fileId => !referencedByOtherQuotations.has(fileId));
-  const recordsToDelete = recordsInGroups.filter(item => item.status !== QUOTATION_STATUS.DELETED);
-  const deletedTimestamp = Date.now();
+
+  // 先清理仅属于本次删除报价组的云存储文件，避免物理删库后残留孤儿文件
+  const deletedFiles = await deleteCloudFiles(fileIds);
+
+  // 批量物理删除组内全部报价单及历史版本记录
   const batchSize = 20;
-  for (let index = 0; index < recordsToDelete.length; index += batchSize) {
-    const batch = recordsToDelete.slice(index, index + batchSize);
+  for (let index = 0; index < recordsInGroups.length; index += batchSize) {
+    const batch = recordsInGroups.slice(index, index + batchSize);
     await Promise.all(batch.map(item =>
-      db.collection(QUOTATION_COLLECTION).doc(item._id).update({
-        data: {
-          status: QUOTATION_STATUS.DELETED,
-          statusLabel: '已删除',
-          clientShareEnabled: false,
-          deletedBy: current.userId,
-          deletedTimestamp,
-          deletedAt: db.serverDate(),
-          storageCleanupStatus: fileIds.length ? 'pending' : 'not_needed',
-          updateTime: db.serverDate()
-        }
-      })
+      db.collection(QUOTATION_COLLECTION).doc(item._id).remove()
     ));
   }
 
-  try {
-    const deletedFiles = await deleteCloudFiles(fileIds);
-    for (let index = 0; index < recordsInGroups.length; index += batchSize) {
-      const batch = recordsInGroups.slice(index, index + batchSize);
-      await Promise.all(batch.map(item =>
-        db.collection(QUOTATION_COLLECTION).doc(item._id).update({
-          data: {
-            storageCleanupStatus: fileIds.length ? 'completed' : 'not_needed',
-            storageCleanupFileCount: deletedFiles,
-            storageCleanupTimestamp: Date.now(),
-            storageCleanupAt: db.serverDate(),
-            updateTime: db.serverDate()
-          }
-        })
-      ));
+  // 记录精简删除审计日志（不包含图片 cloud:// 链接）
+  const nameSummary = Array.from(new Set(selectedRecords
+    .map(item => safeText(item.projectName || item.title || item.name, 40))
+    .filter(Boolean)))
+    .slice(0, 3)
+    .join('、');
+  await db.collection(OPERATION_LOG_COLLECTION).add({
+    data: {
+      uid: current.userId,
+      un: safeText(current.user.nickname || current.user.username, 20),
+      username: safeText(current.user.username, 80),
+      m: '项目报价',
+      a: 'delete',
+      c: `删除项目报价 ${selectedRecords.length} 组（共 ${recordsInGroups.length} 个版本${nameSummary ? `：${nameSummary}` : ''}，清理文件 ${deletedFiles} 个）`,
+      s: '成功',
+      createdTimestamp: Date.now(),
+      createdAt: db.serverDate()
     }
-    return {
-      code: 0,
-      message: '删除成功',
-      data: { deleted: selectedRecords.length, deletedVersions: recordsToDelete.length, deletedFiles }
-    };
-  } catch (error) {
-    await Promise.all(recordsInGroups.map(item =>
-      db.collection(QUOTATION_COLLECTION).doc(item._id).update({
-        data: {
-          storageCleanupStatus: 'failed',
-          storageCleanupError: safeText(error.message, 300),
-          storageCleanupTimestamp: Date.now(),
-          updateTime: db.serverDate()
-        }
-      }).catch(() => {})
-    ));
-    throw error;
-  }
-}
+  }).catch(error => console.error('记录删除报价日志失败:', error));
 
+  return {
+    code: 0,
+    message: '删除成功',
+    data: { deleted: selectedRecords.length, deletedVersions: recordsInGroups.length, deletedFiles }
+  };
+}
 exports.main = async event => {
   let body;
   try {

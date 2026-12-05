@@ -178,6 +178,11 @@ Page({
       projectId,
       windowHeight: systemInfo.windowHeight || systemInfo.screenHeight || 667,
     });
+    try {
+      this.openerEventChannel = this.getOpenerEventChannel();
+    } catch (error) {
+      this.openerEventChannel = null;
+    }
     this.bindKeyboardListener();
     if (!projectId) {
       wx.showToast({ title: "缺少项目 ID", icon: "none" });
@@ -1106,6 +1111,9 @@ Page({
       }
 
       wx.showToast({ title: "保存成功", icon: "success" });
+      if (this.openerEventChannel && typeof this.openerEventChannel.emit === "function") {
+        this.openerEventChannel.emit("projectUpdated", { projectId: this.data.projectId });
+      }
       setTimeout(() => {
         wx.navigateBack({ fail: () => wx.reLaunch({ url: `/pages/project-detail/index?id=${this.data.projectId}` }) });
       }, 600);

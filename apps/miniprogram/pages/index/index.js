@@ -259,15 +259,21 @@ Page({
     return this.loadProjects(reset, loadingMessage);
   },
 
-  onPullDownRefresh() {
+  async onPullDownRefresh() {
+    // 使用微信页面原生下拉刷新，不创建额外 scroll-view，避免影响页面滚动。
     if (this.data.selectionMode || this.data.deleting) {
       wx.stopPullDownRefresh();
       return;
     }
-    Promise.all([
-      this.ensureYearThenLoad(true),
-      this.loadFloatingNotification({ force: true }),
-    ]).finally(() => wx.stopPullDownRefresh());
+
+    try {
+      await Promise.all([
+        this.ensureYearThenLoad(true),
+        this.loadFloatingNotification({ force: true }),
+      ]);
+    } finally {
+      wx.stopPullDownRefresh();
+    }
   },
 
   onReachBottom() {

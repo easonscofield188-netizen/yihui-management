@@ -171,6 +171,9 @@ Page({
       canWrite: WRITE_ROLES.includes(user.role),
       windowHeight: systemInfo.windowHeight || systemInfo.screenHeight || 667,
     });
+    // 详情数据只在首次进入时加载；编辑成功后由编辑页事件明确请求刷新。
+    this.detailLoaded = false;
+    this.refreshAfterEdit = false;
     this.bindKeyboardListener();
   },
 
@@ -195,7 +198,11 @@ Page({
   },
 
   onShow() {
-    if (this.data.projectId) this.loadDetail();
+    if (!this.data.projectId || this.detailLoading) return;
+    if (!this.detailLoaded || this.refreshAfterEdit) {
+      this.refreshAfterEdit = false;
+      this.loadDetail();
+    }
   },
 
   goBack() {
@@ -203,6 +210,8 @@ Page({
   },
 
   async loadDetail() {
+    if (this.detailLoading) return;
+    this.detailLoading = true;
     this.setData({ loading: true });
     try {
       const [project, vouchers, config, serviceRecordsRes] = await Promise.all([
@@ -230,9 +239,11 @@ Page({
         categories: categories.length ? categories : this.data.categories,
         canEdit: this.data.canWrite && (project.type || "normal") === "normal",
       });
+      this.detailLoaded = true;
     } catch (error) {
       wx.showToast({ title: error.message || "加载失败", icon: "none" });
     } finally {
+      this.detailLoading = false;
       this.setData({ loading: false });
     }
   },
@@ -531,7 +542,15 @@ Page({
   editProject() {
     const project = this.data.project;
     if (!project || !this.data.canEdit) return;
-    wx.navigateTo({ url: `/pages/project-edit/index?id=${this.data.projectId}` });
+    wx.navigateTo({
+      url: `/pages/project-edit/index?id=${this.data.projectId}`,
+      events: {
+        projectUpdated: () => {
+          // 编辑页返回后再刷新，图片预览等普通 onShow 不会触发请求。
+          this.refreshAfterEdit = true;
+        },
+      },
+    });
   },
 
   openCost() {

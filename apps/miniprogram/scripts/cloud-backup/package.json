@@ -1,0 +1,17 @@
+{
+  "name": "yihui-cloud-backup",
+  "version": "1.0.0",
+  "description": "杭州亿辉微信小程序云开发生产数据（数据库 + 云存储图片/合同）自动定时备份脚本",
+  "private": true,
+  "main": "backup.js",
+  "engines": {
+    "node": ">=18.15.0"
+  },
+  "scripts": {
+    "backup": "node backup.js",
+    "test-mail": "node backup.js --test-mail"
+  },
+  "dependencies": {
+    "nodemailer": "^6.9.16"
+  }
+}

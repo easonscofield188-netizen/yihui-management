@@ -35,6 +35,7 @@
       <view class="selection-delete {{selectedIds.length && !deleting ? '' : 'disabled'}}" bindtap="deleteSelectedProjects">删除</view>
     </view>
   </view>
+
   <view class="filter-panel" wx:if="{{!selectionMode}}">
     <!-- 搜索框独占一行，避免与筛选项在窄屏上互相挤压。 -->
     <view class="search-filter-row">
@@ -191,7 +192,6 @@
     </view>
     <view class="list-bottom-safe"></view>
   </view>
-
   <view
     wx:if="{{floatingNotificationVisible && !selectionMode}}"
     class="floating-notification {{floatingNotificationCount ? 'has-unread' : ''}} {{floatingNotificationDragging ? 'dragging' : ''}}"

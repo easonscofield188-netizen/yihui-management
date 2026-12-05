@@ -7,6 +7,7 @@ cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV });
 
 const db = cloud.database();
 const CASE_COLLECTION = 'project_cases';
+const OPERATION_LOG_COLLECTION = 'operation_logs';
 const DATA_SCOPE = Object.freeze({ REAL: 'REAL', DEMO: 'DEMO' });
 const REVIEW_ROLE = 'ADMIN_REVIEW';
 const VISITOR_ROLE = 'VISITOR';
@@ -387,6 +388,13 @@ async function createCase(data, current) {
   return { code: 0, message: '案例创建成功', data: { id: result._id, caseCode } };
 }
 
+/**
+ * 功能：物理删除项目案例并同步清理其独占云存储图片，同时写入精简操作日志
+ * @param {Object} data 请求参数（包含案例 id）
+ * @param {Object} current 当前登录用户上下文
+ * @returns {Promise<Object>} 删除结果
+ * @throws {Error} 云存储清理或数据库删除失败时抛出
+ */
 async function deleteCase(data, current) {
   if (!MANAGE_ROLES.has(current.user.role)) {
     return { code: 403, message: '当前账号无删除案例权限' };
@@ -408,44 +416,29 @@ async function deleteCase(data, current) {
     .filter(caseItem => caseItem._id !== id && caseItem.status !== CASE_STATUS.DELETED));
   const fileIds = collectCaseOwnedFileIds(item).filter(fileId => !referencedByOtherCases.has(fileId));
 
-  if (item.status !== CASE_STATUS.DELETED) {
-    await db.collection(CASE_COLLECTION).doc(id).update({
-      data: {
-        status: CASE_STATUS.DELETED,
-        statusLabel: '已删除',
-        deletedBy: current.userId,
-        deletedByName: current.user.nickname || current.user.username || '',
-        deletedTimestamp: Date.now(),
-        deletedAt: db.serverDate(),
-        storageCleanupStatus: fileIds.length ? 'pending' : 'not_needed',
-        updateTime: db.serverDate()
-      }
-    });
-  }
+  // 先清理仅由当前案例引用的云存储图片，避免直接删库后留下孤儿文件
+  const deletedFiles = await deleteCloudFiles(fileIds);
 
-  try {
-    const deletedFiles = await deleteCloudFiles(fileIds);
-    await db.collection(CASE_COLLECTION).doc(id).update({
-      data: {
-        storageCleanupStatus: fileIds.length ? 'completed' : 'not_needed',
-        storageCleanupFileCount: deletedFiles,
-        storageCleanupTimestamp: Date.now(),
-        storageCleanupAt: db.serverDate(),
-        updateTime: db.serverDate()
-      }
-    });
-    return { code: 0, message: '案例删除成功', data: { id, deletedFiles } };
-  } catch (error) {
-    await db.collection(CASE_COLLECTION).doc(id).update({
-      data: {
-        storageCleanupStatus: 'failed',
-        storageCleanupError: safeText(error.message, 300),
-        storageCleanupTimestamp: Date.now(),
-        updateTime: db.serverDate()
-      }
-    }).catch(() => {});
-    throw error;
-  }
+  // 物理删除数据库中的案例记录
+  await db.collection(CASE_COLLECTION).doc(id).remove();
+
+  // 记录精简删除审计日志（不包含图片 cloud:// 链接）
+  const caseLabel = safeText(item.title || item.projectName || item.caseCode || id, 80);
+  await db.collection(OPERATION_LOG_COLLECTION).add({
+    data: {
+      uid: current.userId,
+      un: safeText(current.user.nickname || current.user.username, 20),
+      username: safeText(current.user.username, 80),
+      m: '项目案例',
+      a: 'delete',
+      c: `删除项目案例「${caseLabel}」（清理文件 ${deletedFiles} 个）`,
+      s: '成功',
+      createdTimestamp: Date.now(),
+      createdAt: db.serverDate()
+    }
+  }).catch(error => console.error('记录删除案例日志失败:', error));
+
+  return { code: 0, message: '案例删除成功', data: { id, deletedFiles } };
 }
 
 async function setCaseCover(data, current) {

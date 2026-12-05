@@ -1,5 +1,8 @@
 page { background: #F4F7F6; }
-.projects-page { min-height: 100vh; background: #F4F7F6; }
+.projects-page {
+  min-height: 100vh;
+  background: #F4F7F6;
+}
 .top-nav-bar {
   position: sticky;
   top: 0;
