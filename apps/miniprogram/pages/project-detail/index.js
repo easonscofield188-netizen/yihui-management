@@ -79,9 +79,9 @@ function dateText(value) {
   return String(raw).slice(0, 10);
 }
 
-function decorateProject(project, config) {
-  // 金额字段由后端 calculateFinancials 计算，前端仅做展示格式化
-  const profitAmount = Number(project.profitAmount);
+function decorateProject(project, config, periodMetrics) {
+  // 优先展示后端返回的区间统计，前端仅做金额格式化。
+  const profitAmount = Number(periodMetrics?.profit ?? project.profitAmount);
   const usesCheckIcon = ["completed", "closed", "archived"].includes(project.status);
   const statusIconColors = {
     completed: "#002045",
@@ -107,13 +107,14 @@ function decorateProject(project, config) {
       : (STATUS_LABELS[project.status] || project.status || "未设置"),
     usesCheckIcon,
     statusIconColor: statusIconColors[project.status] || "#002045",
-    amountText: money(project.amount),
-    receivedText: money(project.receivedAmount),
-    unreceivedText: money(project.unreceivedAmount),
-    payableText: money(project.payableAmount),
-    paidText: money(project.paidAmount),
-    profitText: money(project.profitAmount),
-    profitRateText: `${Number(project.profitRate || 0).toFixed(1)}%`,
+    usesPeriodMetrics: Boolean(periodMetrics),
+    amountText: money(periodMetrics?.totalAmount ?? project.amount),
+    receivedText: money(periodMetrics?.receivedAmount ?? project.receivedAmount),
+    unreceivedText: money(periodMetrics?.unpaidAmount ?? project.unreceivedAmount),
+    payableText: money(periodMetrics?.totalCost ?? project.payableAmount),
+    paidText: money(periodMetrics?.paidCost ?? project.paidAmount),
+    profitText: money(profitAmount),
+    profitRateText: `${Number(periodMetrics?.profitRate ?? project.profitRate ?? 0).toFixed(1)}%`,
     profitPositive: Number.isFinite(profitAmount) ? profitAmount >= 0 : true,
     staffCountText: Number(project.staffCount || 0),
     roleText: configLabel(config, "CLIENT_ROLE", project.role),
@@ -155,6 +156,8 @@ Page({
     keyboardHeight: 0,
     windowHeight: 667,
     serviceRecords: [],
+    servicePeriod: null,
+    useOverviewMetrics: false,
     serviceModalVisible: false,
     activeRecord: null,
     statementModalVisible: false,
@@ -165,9 +168,13 @@ Page({
   onLoad(options) {
     const user = wx.getStorageSync("userInfo") || {};
     const systemInfo = wx.getSystemInfoSync();
+    const { startDate, endDate, fromOverview } = options;
+    const servicePeriod = startDate && endDate ? { startDate, endDate } : null;
     this.setData({
       ...getNavMetrics(),
       projectId: options.id || "",
+      servicePeriod,
+      useOverviewMetrics: fromOverview === '1' || Boolean(servicePeriod),
       canWrite: WRITE_ROLES.includes(user.role),
       windowHeight: systemInfo.windowHeight || systemInfo.screenHeight || 667,
     });
@@ -209,17 +216,24 @@ Page({
     wx.navigateBack();
   },
 
-  // 按云端的服务日期顺序读取所有页，确保补录的早期记录也能显示在流水底部。
+  // 按云端的服务日期顺序读取当前统计区间的所有页。
   async loadServiceRecords(projectId) {
     const records = [];
+    let periodMetrics;
     let page = 1;
     let result;
     do {
-      result = await api.listProjectServiceRecords(projectId, { page, pageSize: 50 });
+      result = await api.listProjectServiceRecords(projectId, {
+        page,
+        pageSize: 50,
+        ...this.data.servicePeriod,
+        includePeriodMetrics: this.data.useOverviewMetrics && page === 1,
+      });
+      if (page === 1) periodMetrics = result?.periodMetrics;
       records.push(...(Array.isArray(result) ? result : (result?.list || [])));
       page += 1;
     } while (result?.hasMore);
-    return records;
+    return { records, periodMetrics };
   },
 
   async loadDetail() {
@@ -227,18 +241,23 @@ Page({
     this.detailLoading = true;
     this.setData({ loading: true });
     try {
-      const [project, vouchers, config, rawRecords] = await Promise.all([
+      const [project, vouchers, config, { records, periodMetrics }] = await Promise.all([
         api.getProject(this.data.projectId),
         api.getVouchers(this.data.projectId),
         api.getGlobalConfig().catch(() => null),
         this.loadServiceRecords(this.data.projectId),
       ]);
+      if (this.data.useOverviewMetrics && ['long_term', 'flower_plant'].includes(project.type) && !periodMetrics) {
+        throw new Error('暂时无法加载所选范围的财务数据');
+      }
       const categories = this.extractCategories(config);
       const refreshedVouchers = await this.refreshVoucherUrls(vouchers || []);
       const completionImages = await this.refreshCompletionImageUrls(project && project.completionImageFileIds);
-      const serviceRecords = await this.refreshRecordVouchers(rawRecords, vouchers || []);
+      // 筛选后的末条记录可能并非初始记录，避免将项目级凭证挂到该条记录。
+      const fallbackVouchers = this.data.servicePeriod ? [] : (vouchers || []);
+      const serviceRecords = await this.refreshRecordVouchers(records, fallbackVouchers);
       this.setData({
-        project: decorateProject(project, config),
+        project: decorateProject(project, config, periodMetrics),
         vouchers: refreshedVouchers,
         completionImages,
         visibleVouchers: refreshedVouchers.slice(0, 3),
@@ -472,6 +491,7 @@ Page({
       const res = await api.callFunction('projectService', 'getClientStatement', {
         projectId: this.data.projectId,
         clientId,
+        ...this.data.servicePeriod,
       });
       // api.callFunction 已返回云函数的 data 字段，不能再次取 .data。
       const data = res || {};
@@ -495,6 +515,10 @@ Page({
     if (data.clientCompany) text += `单位公司：${data.clientCompany}\n`;
     if (data.clientPhone) text += `联系电话：${data.clientPhone}\n`;
     text += `对账日期：${today}\n`;
+    if (this.data.servicePeriod) {
+      const { startDate, endDate } = this.data.servicePeriod;
+      text += `服务日期：${startDate} ~ ${endDate}\n`;
+    }
     text += `-----------------------------\n`;
     text += `服务笔数：${data.totalCount || 0} 笔\n`;
     text += `订单总金额：¥${money(data.totalReceivable)}\n`;

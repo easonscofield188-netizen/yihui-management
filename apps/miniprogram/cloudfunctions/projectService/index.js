@@ -796,23 +796,38 @@ async function addServiceRecord(params, currentUser, access) {
   };
 }
 
+// 服务日期以 YYYY-MM-DD 保存，流水和对账单共用同一范围条件。
+function getServiceDateCondition(startDate, endDate) {
+  if (!startDate && !endDate) return undefined;
+  if (
+    typeof startDate !== 'string' || typeof endDate !== 'string'
+    || !/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)
+    || !toOverviewDate(startDate) || !toOverviewDate(endDate) || startDate > endDate
+  ) return null;
+  return db.command.gte(startDate).and(db.command.lte(endDate));
+}
+
 async function listServiceRecords(params, access) {
-  const { projectId, page = 1, pageSize = 20 } = params || {};
+  const { projectId, page = 1, pageSize = 20, startDate = '', endDate = '', includePeriodMetrics = false } = params || {};
   if (!projectId) return { code: 400, message: '缺少项目 ID' };
+  const serviceDate = getServiceDateCondition(startDate, endDate);
+  if (serviceDate === null) return { code: 400, message: '服务日期范围无效' };
   
   const currentPage = Math.max(1, Number(page) || 1);
   const currentPageSize = Math.min(50, Math.max(1, Number(pageSize) || 20));
   const skip = (currentPage - 1) * currentPageSize;
   
   const scopedProject = await db.collection('projects').where({ _id: projectId, dataScope: access.dataScope }).limit(1).get();
-  if (!scopedProject.data || !scopedProject.data.length) return { code: 404, message: '项目不存在或无权访问' };
+  const project = scopedProject.data?.[0];
+  if (!project) return { code: 404, message: '项目不存在或无权访问' };
 
   const recordWhere = { projectId, dataScope: access.dataScope };
+  if (serviceDate) recordWhere.serviceDate = serviceDate;
   let countRes = await db.collection(SERVICE_RECORDS_COLLECTION).where(recordWhere).count();
   let total = countRes.total || 0;
 
   // 自动自愈补齐：若长期合作项目的履约记录为空，自动根据项目首次创建数据生成首笔服务履约记录
-  if (total === 0 && !access.isReview) {
+  if (total === 0 && !serviceDate && includePeriodMetrics !== true && !access.isReview) {
     try {
       const projDoc = await db.collection('projects').doc(projectId).get();
       const proj = projDoc.data;
@@ -906,7 +921,16 @@ async function listServiceRecords(params, access) {
       profitRate: recordProfitRate
     };
   });
-    
+
+  // 首次加载时按完整区间汇总，后续分页只返回流水。
+  let periodMetrics;
+  if (includePeriodMetrics === true && currentPage === 1 && isRecurringOverviewProject(project)) {
+    const records = total ? await fetchAllRecords(recordWhere, {
+      projectId: true, serviceDate: true, receivableAmount: true, receivedAmount: true, costAmount: true, costs: true
+    }) : [];
+    periodMetrics = buildOverviewMetrics(buildOverviewEntries([project], records));
+  }
+
   return {
     code: 0,
     message: '查询成功',
@@ -915,7 +939,8 @@ async function listServiceRecords(params, access) {
       total,
       page: currentPage,
       pageSize: currentPageSize,
-      hasMore: skip + normalizedList.length < total
+      hasMore: skip + normalizedList.length < total,
+      ...(periodMetrics && { periodMetrics })
     }
   };
 }
@@ -990,14 +1015,18 @@ async function updateServiceRecord(params, access) {
 }
 
 async function getClientStatement(params, access) {
-  const { projectId, clientId } = params || {};
+  const { projectId, clientId, startDate, endDate } = params || {};
   if (!projectId || !clientId) return { code: 400, message: '缺少必需的项目 ID 或客户 ID' };
+  const serviceDate = getServiceDateCondition(startDate, endDate);
+  if (serviceDate === null) return { code: 400, message: '服务日期范围无效' };
 
   const scopedProject = await db.collection('projects').where({ _id: projectId, dataScope: access.dataScope }).limit(1).get();
   if (!scopedProject.data || !scopedProject.data.length) return { code: 404, message: '项目不存在或无权访问' };
   if (scopedProject.data[0].type !== 'flower_plant') return { code: 400, message: '仅鲜花绿植账本支持客户对账单' };
 
-  const records = (await fetchAllRecords({ projectId, clientId, dataScope: access.dataScope }))
+  const recordWhere = { projectId, clientId, dataScope: access.dataScope };
+  if (serviceDate) recordWhere.serviceDate = serviceDate;
+  const records = (await fetchAllRecords(recordWhere))
     .sort((left, right) => String(right.serviceDate || '').localeCompare(String(left.serviceDate || '')));
   let totalReceivableCents = 0;
   let totalReceivedCents = 0;

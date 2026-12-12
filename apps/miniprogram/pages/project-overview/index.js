@@ -56,6 +56,9 @@ function getDefaultCustomRange(serverToday) {
 function decorateOverview(result) {
   const metrics = (result && result.metrics) || {};
   const trendPercent = Number(metrics.trendPercent || 0);
+  const orderPeriod = result?.startDate && result?.endDate
+    ? { startDate: result.startDate, endDate: result.endDate }
+    : null;
   const orderBreakdown = result?.orderBreakdown;
   const orderSections = orderBreakdown ? [
     { key: 'normal', label: '常规项目', unit: '单', ...orderBreakdown.normal },
@@ -88,9 +91,8 @@ function decorateOverview(result) {
   return {
     periodLabel: (result && result.periodLabel) || "",
     orderSections,
-    orderPeriodText: result?.startDate && result?.endDate
-      ? `${result.startDate} ~ ${result.endDate}`
-      : '全部时间',
+    orderPeriod,
+    orderPeriodText: orderPeriod ? `${orderPeriod.startDate} ~ ${orderPeriod.endDate}` : '全部时间',
     metrics: {
       profitText: formatMoney(metrics.profit),
       totalAmountText: formatMoney(metrics.totalAmount),
@@ -155,6 +157,7 @@ Page({
     },
     recentProjects: [],
     orderSections: null,
+    orderPeriod: null,
     orderPeriodText: '',
     orderBreakdownMode: '',
     customPopupVisible: false,
@@ -285,7 +288,7 @@ Page({
   async loadOverview() {
     const requestId = (this.overviewRequestId || 0) + 1;
     this.overviewRequestId = requestId;
-    this.setData({ loading: true, loadingMessage: "正在加载项目总览...", orderSections: null });
+    this.setData({ loading: true, loadingMessage: "正在加载项目总览...", orderSections: null, orderPeriod: null });
     try {
       const isCustom = this.data.customRange.length === 2;
       const result = await api.getProjectOverview({
@@ -309,8 +312,10 @@ Page({
 
   openProject(event) {
     const id = event.currentTarget.dataset.id;
-    if (!id) return;
-    wx.navigateTo({ url: `/pages/project-detail/index?id=${id}` });
+    if (!id || this.data.loading) return;
+    const period = this.data.orderPeriod;
+    const query = period ? `&startDate=${encodeURIComponent(period.startDate)}&endDate=${encodeURIComponent(period.endDate)}` : '';
+    wx.navigateTo({ url: `/pages/project-detail/index?id=${encodeURIComponent(id)}&fromOverview=1${query}` });
   },
 
   openOrderBreakdown(event) {

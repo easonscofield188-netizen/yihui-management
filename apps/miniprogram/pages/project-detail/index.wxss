@@ -289,11 +289,16 @@ page {
 
 .finance-label,
 .finance-sub-label,
+.finance-period,
 .profit-label {
   position: relative;
   z-index: 1;
   color: rgba(255, 255, 255, .7);
   font-size: 22rpx;
+}
+
+.finance-period {
+  margin-top: 8rpx;
 }
 
 .order-amount {
@@ -710,6 +715,12 @@ page {
 /* 服务履约时间轴卡片 */
 .service-records-card {
   margin-top: 24rpx;
+}
+
+.service-period {
+  margin: 0 0 18rpx;
+  color: #536174;
+  font-size: 24rpx;
 }
 
 .records-count {
