@@ -107,7 +107,7 @@
             <view wx:else class="type-badge normal-badge">
               <text>常规</text>
             </view>
-            <text class="project-code">{{item.createDateText}}</text>
+            <text class="project-code">{{item.cardHeaderDateText}}</text>
           </view>
           <view class="status-badge status-{{item.status}}">
             <t-icon wx:if="{{item.usesCheckIcon}}" name="check-circle" size="25rpx" color="{{item.statusIconColor}}" />
@@ -128,7 +128,7 @@
           <view class="client-row" wx:if="{{item.type !== 'flower_plant'}}"><t-icon name="building-1" size="30rpx" color="#43474e" /><text>{{item.client || '未填写客户'}}</text></view>
         </block>
 
-        <!-- 长期项目与鲜花绿植账本均展示最新交付日期及累计单据数。 -->
+        <!-- 长期项目与鲜花绿植账本同时展示交付日期和累计单据数。 -->
         <view class="delivery-row" wx:if="{{item.isLongTerm}}">
           <view class="delivery-left">
             <t-icon name="calendar" size="29rpx" color="#74777f" />

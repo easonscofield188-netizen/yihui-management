@@ -85,6 +85,7 @@ function loadingYearText(filterYear) {
 
 function decorateProject(project) {
   const isClosed = ["closed", "archived"].includes(project.status);
+  const isLongTerm = ['long_term', 'flower_plant'].includes(project.type);
   const usesCheckIcon = ["completed", "closed", "archived"].includes(project.status);
   const statusIconColors = {
     completed: "#002045",
@@ -96,8 +97,8 @@ function decorateProject(project) {
     ...project,
     projectCode: project.projectCode || project.code || project.projectNo ||
       `PRJ-${String(project._id || "").slice(-8).toUpperCase()}`,
-    createDateText: (() => {
-      const text = dateText(project.createTime);
+    cardHeaderDateText: (() => {
+      const text = dateText(isLongTerm ? project.earliestServiceRecordDate : project.createTime);
       if (!text || text === "未设置") return "未设置";
       const matched = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
       if (!matched) return text;
@@ -109,11 +110,11 @@ function decorateProject(project) {
     isClosed,
     usesCheckIcon,
     statusIconColor: statusIconColors[project.status] || "#002045",
-    isLongTerm: ["long_term", "flower_plant"].includes(project.type),
+    isLongTerm,
     serviceRecordsLabel: project.type === "flower_plant"
       ? `已记录 ${Number(project.serviceRecordsCount) || 0} 笔`
       : `已履约 ${Number(project.serviceRecordsCount) || 0} 次`,
-    amountLabel: ["long_term", "flower_plant"].includes(project.type) ? "累计订单金额" : "订单金额",
+    amountLabel: isLongTerm ? '累计订单金额' : '订单金额',
     amountText: money(project.amount),
     unreceivedText: money(project.unreceivedAmount),
     costText: money(project.payableAmount),
@@ -121,10 +122,9 @@ function decorateProject(project) {
     profitRateText: `${Number(project.profitRate || 0).toFixed(1)}%`,
     profitPositive: Number.isFinite(profitAmount) ? profitAmount >= 0 : true,
     deliveryDateText: dateText(
-      project.latestServiceDate
-      || project.startDate
-      || project.completionTime
-      || (project.period && project.period[1])
+      isLongTerm
+        ? project.latestServiceRecordDate
+        : (project.latestServiceDate || project.startDate || project.completionTime || (project.period && project.period[1]))
     ),
   };
 }
@@ -705,6 +705,7 @@ Page({
       const result = await api.listProjects({
         page,
         pageSize: 20,
+        includeServiceRecordDates: true,
         keyword: this.data.keyword.trim(),
         status,
         projectType: this.data.projectType,

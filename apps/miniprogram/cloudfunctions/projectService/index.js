@@ -637,17 +637,53 @@ async function recalculateLongTermProjectFinancials(projectId) {
   return { ...projectDoc, ...updateData };
 }
 
-async function fetchAllRecords(where) {
+async function fetchAllRecords(where, fields) {
   const result = [];
   let skip = 0;
   const pageSize = 100;
   while (true) {
-    const page = await db.collection(SERVICE_RECORDS_COLLECTION).where(where).skip(skip).limit(pageSize).get();
+    const collection = db.collection(SERVICE_RECORDS_COLLECTION).where(where);
+    const query = fields ? collection.field(fields).orderBy('_id', 'asc') : collection;
+    const page = await query.skip(skip).limit(pageSize).get();
     const list = page.data || [];
     result.push(...list);
     if (list.length < pageSize) return result;
     skip += pageSize;
   }
+}
+
+// 按服务日期汇总当前页长期合作项目及鲜花绿植账本的日期范围。
+async function addServiceRecordDates(projects, dataScope) {
+  const datesByProject = new Map(projects
+    .filter(isRecurringOverviewProject)
+    .map(project => [project._id, { earliestDate: '', latestDate: '' }]));
+  if (!datesByProject.size) return projects;
+
+  const records = await fetchAllRecords({
+    projectId: db.command.in([...datesByProject.keys()]),
+    dataScope
+  }, { projectId: true, serviceDate: true });
+  for (const record of records) {
+    const dates = datesByProject.get(record.projectId);
+    const serviceDate = String(record.serviceDate || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(serviceDate)) continue;
+    if (!dates.earliestDate || serviceDate < dates.earliestDate) {
+      dates.earliestDate = serviceDate;
+    }
+    if (serviceDate > dates.latestDate) {
+      dates.latestDate = serviceDate;
+    }
+  }
+
+  return projects.map(project => {
+    const dates = datesByProject.get(project._id);
+    if (!dates) return project;
+    return {
+      ...project,
+      earliestServiceRecordDate: dates.earliestDate,
+      latestServiceRecordDate: dates.latestDate
+    };
+  });
 }
 
 async function getScopedProject(projectId, access) {
@@ -826,7 +862,7 @@ async function listServiceRecords(params, access) {
   const listRes = await db.collection(SERVICE_RECORDS_COLLECTION)
     .where(recordWhere)
     .orderBy('serviceDate', 'desc')
-    .orderBy('createdTimestamp', 'desc')
+    .orderBy('_id', 'asc') // 同一天的记录用 ID 保持跨页顺序稳定。
     .skip(skip)
     .limit(currentPageSize)
     .get();
@@ -2366,7 +2402,8 @@ async function listProjects(params, access) {
     type = "",
     year,
     sortBy = "",
-    sortOrder = ""
+    sortOrder = "",
+    includeServiceRecordDates = false
   } = params || {};
   const allowedStatuses = new Set([
     "negotiating",
@@ -2473,7 +2510,10 @@ async function listProjects(params, access) {
       orderedQuery = orderedQuery.skip((currentPage - 1) * currentPageSize).limit(currentPageSize);
     }
     const res = await orderedQuery.get();
-    const list = (res.data || []).map(enrichProjectFinancials);
+    const projects = (res.data || []).map(enrichProjectFinancials);
+    const list = includeServiceRecordDates === true
+      ? await addServiceRecordDates(projects, access.dataScope)
+      : projects;
     if (!usePagination) return { code: 0, message: "查询成功", data: list };
     const total = countResult.total || 0;
     return {

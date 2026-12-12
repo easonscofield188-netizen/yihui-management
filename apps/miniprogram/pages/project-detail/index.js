@@ -209,23 +209,33 @@ Page({
     wx.navigateBack();
   },
 
+  // 按云端的服务日期顺序读取所有页，确保补录的早期记录也能显示在流水底部。
+  async loadServiceRecords(projectId) {
+    const records = [];
+    let page = 1;
+    let result;
+    do {
+      result = await api.listProjectServiceRecords(projectId, { page, pageSize: 50 });
+      records.push(...(Array.isArray(result) ? result : (result?.list || [])));
+      page += 1;
+    } while (result?.hasMore);
+    return records;
+  },
+
   async loadDetail() {
     if (this.detailLoading) return;
     this.detailLoading = true;
     this.setData({ loading: true });
     try {
-      const [project, vouchers, config, serviceRecordsRes] = await Promise.all([
+      const [project, vouchers, config, rawRecords] = await Promise.all([
         api.getProject(this.data.projectId),
         api.getVouchers(this.data.projectId),
         api.getGlobalConfig().catch(() => null),
-        api.listProjectServiceRecords(this.data.projectId, { page: 1, pageSize: 100 }).catch(() => ({ list: [] })),
+        this.loadServiceRecords(this.data.projectId),
       ]);
       const categories = this.extractCategories(config);
       const refreshedVouchers = await this.refreshVoucherUrls(vouchers || []);
       const completionImages = await this.refreshCompletionImageUrls(project && project.completionImageFileIds);
-      const rawRecords = Array.isArray(serviceRecordsRes)
-        ? serviceRecordsRes
-        : (serviceRecordsRes && Array.isArray(serviceRecordsRes.list) ? serviceRecordsRes.list : []);
       const serviceRecords = await this.refreshRecordVouchers(rawRecords, vouchers || []);
       this.setData({
         project: decorateProject(project, config),
@@ -308,9 +318,10 @@ Page({
 
     const fileList = Array.from(allFileIds).filter((f) => typeof f === "string" && f.startsWith("cloud://"));
     const urlMap = {};
-    if (fileList.length) {
+    const fileBatchSize = 50;
+    for (let offset = 0; offset < fileList.length; offset += fileBatchSize) {
       try {
-        const result = await wx.cloud.getTempFileURL({ fileList });
+        const result = await wx.cloud.getTempFileURL({ fileList: fileList.slice(offset, offset + fileBatchSize) });
         (result.fileList || []).forEach((item) => {
           if (item.tempFileURL) urlMap[item.fileID] = item.tempFileURL;
         });
