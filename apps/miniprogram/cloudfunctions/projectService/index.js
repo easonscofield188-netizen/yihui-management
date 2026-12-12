@@ -87,8 +87,8 @@ const COST_SETTLEMENT_DICTIONARY = Object.freeze({
   false: { value: false, label: '待支付' }
 });
 
-function getBeijingToday() {
-  return new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+function getBeijingToday(timestamp = Date.now()) {
+  return new Date(timestamp + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
 async function sumOperatingExpenses(query) {
@@ -2598,13 +2598,11 @@ async function listFinancialProjects(params = {}, access) {
     }
 
     const projectType = String(params.projectType || params.type || '').trim();
-    let allProjects = await fetchAllProjectsForOverview(access.dataScope);
-    if (['normal', 'long_term', 'flower_plant'].includes(projectType)) {
-      allProjects = allProjects.filter(p => (p.type || 'normal') === projectType);
-    }
+    const allProjects = await fetchAllProjectsForOverview(access.dataScope, projectType);
     const allRecords = await fetchAllRecords({ dataScope: access.dataScope });
     const rangeEntries = filterOverviewEntries(buildOverviewEntries(allProjects, allRecords), bounds);
     const matchedProjects = rangeEntries
+      .sort((a, b) => (b.date?.getTime() ?? Number.MIN_SAFE_INTEGER) - (a.date?.getTime() ?? Number.MIN_SAFE_INTEGER))
       .map((entry) => {
         const amount = Number(entry.amount) || 0;
         const receivedAmount = Number(entry.receivedAmount) || 0;
@@ -2628,6 +2626,7 @@ async function listFinancialProjects(params = {}, access) {
           client: entry.client,
           startDate: entry.sourceRecord?.serviceDate || entry.sourceProject?.startDate,
           completionTime: entry.sourceRecord?.serviceDate || entry.sourceProject?.completionTime,
+          statisticsDate: entry.date ? entry.date.toISOString().slice(0, 10) : '',
           createTime: entry.createTime || entry.sourceProject?.createTime,
           isRecord: Boolean(entry.sourceRecord),
           amount,
@@ -2643,12 +2642,7 @@ async function listFinancialProjects(params = {}, access) {
         normalizedType === 'unreceived'
           ? moneyToCents(project.unreceivedAmount) > 0
           : moneyToCents(project.unpaidCostAmount) > 0
-      ))
-      .sort((a, b) => {
-        const timeA = toOverviewDate(a.startDate || a.createTime);
-        const timeB = toOverviewDate(b.startDate || b.createTime);
-        return (timeB ? timeB.getTime() : 0) - (timeA ? timeA.getTime() : 0);
-      });
+      ));
 
     const total = matchedProjects.length;
     const startIndex = (currentPage - 1) * currentPageSize;
@@ -2686,7 +2680,12 @@ function toOverviewDate(value) {
   if (!value) return null;
   const raw = value.$date || value;
   const date = new Date(raw);
-  return Number.isNaN(date.getTime()) ? null : date;
+  if (Number.isNaN(date.getTime())) return null;
+  // 以北京时间的自然日归期，用 UTC 零点表示日期以避免运行环境时区影响统计。
+  if (typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    return date.toISOString().slice(0, 10) === raw ? date : null;
+  }
+  return new Date(getBeijingToday(date.getTime()));
 }
 
 function isHistoricalOverviewProject(project) {
@@ -2697,11 +2696,8 @@ function getOverviewProjectDate(project) {
   if (isHistoricalOverviewProject(project)) {
     return toOverviewDate(project.completionTime);
   }
-  // startDate 是项目交付日期；不能再优先使用项目周期起始日。
-  return toOverviewDate(project.startDate)
-    || toOverviewDate(project.completionTime)
-    || toOverviewDate(project.period && project.period[1])
-    || toOverviewDate(project.createTime);
+  // 常规项目的交付日期优先取 startDate，兼容只保存 completionTime 的旧记录。
+  return toOverviewDate(project.startDate) || toOverviewDate(project.completionTime);
 }
 
 function isOverviewCostSettled(value) {
@@ -2750,30 +2746,28 @@ function getOverviewProjectPaidCost(project) {
 }
 
 function getOverviewRangeBounds(rangeType, startDate, endDate) {
-  const now = new Date(Date.now() + 8 * 60 * 60 * 1000);
+  const now = new Date(getBeijingToday());
   if (rangeType === 'custom' && startDate && endDate) {
     const start = toOverviewDate(startDate);
     const end = toOverviewDate(endDate);
     if (!start || !end) return null;
-    start.setHours(0, 0, 0, 0);
-    end.setHours(23, 59, 59, 999);
+    end.setUTCHours(23, 59, 59, 999);
     return { start, end };
   }
 
   const end = new Date(now);
-  end.setHours(23, 59, 59, 999);
+  end.setUTCHours(23, 59, 59, 999);
 
   if (rangeType === 'year') {
     return {
-      start: new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0),
-      end: new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999)
+      start: new Date(Date.UTC(now.getUTCFullYear(), 0, 1)),
+      end: new Date(Date.UTC(now.getUTCFullYear(), 11, 31, 23, 59, 59, 999))
     };
   }
 
   const months = rangeType === 'quarter' ? 3 : 1;
   const start = new Date(now);
-  start.setHours(0, 0, 0, 0);
-  start.setMonth(start.getMonth() - months);
+  start.setUTCMonth(start.getUTCMonth() - months);
   return { start, end };
 }
 
@@ -2786,24 +2780,7 @@ function getPreviousOverviewBounds(bounds) {
 
 function getRecentOneMonthBounds() {
   // 最近一个月：与顶部筛选无关，固定为「今天往前推 1 个自然月」到今天
-  const now = new Date(Date.now() + 8 * 60 * 60 * 1000);
-  const end = new Date(now);
-  end.setHours(23, 59, 59, 999);
-  const start = new Date(now);
-  start.setHours(0, 0, 0, 0);
-  start.setMonth(start.getMonth() - 1);
-  return { start, end };
-}
-
-function filterOverviewProjects(projects, bounds) {
-  const start = bounds.start.getTime();
-  const end = bounds.end.getTime();
-  return projects.filter((project) => {
-    const projectDate = getOverviewProjectDate(project);
-    if (!projectDate) return false;
-    const time = projectDate.getTime();
-    return time >= start && time <= end;
-  });
+  return getOverviewRangeBounds('month');
 }
 
 function isRecurringOverviewProject(project) {
@@ -2904,16 +2881,61 @@ function buildOverviewMetrics(entries) {
   };
 }
 
+// 按总览使用的记录集合汇总数量和金额，同一长期项目按 ID 合并。
+function buildOverviewOrderBreakdown(entries) {
+  const normalProjects = [];
+  const longTermProjects = new Map();
+  let normalAmountCents = 0;
+  let longTermCount = 0;
+  let longTermAmountCents = 0;
+  for (const entry of entries) {
+    const { projectId, sourceProject, sourceRecord, date } = entry;
+    const amountCents = moneyToCents(entry.amount);
+    if (!sourceRecord) {
+      normalProjects.push({
+        id: projectId,
+        name: sourceProject.name || '',
+        date: date ? date.toISOString().slice(0, 10) : '',
+        amount: centsToMoney(amountCents)
+      });
+      normalAmountCents += amountCents;
+      continue;
+    }
+    if (!longTermProjects.has(projectId)) {
+      longTermProjects.set(projectId, { id: projectId, name: sourceProject.name || '', count: 0, amountCents: 0 });
+    }
+    const project = longTermProjects.get(projectId);
+    project.count += 1;
+    project.amountCents += amountCents;
+    longTermCount += 1;
+    longTermAmountCents += amountCents;
+  }
+  return {
+    normal: {
+      count: normalProjects.length,
+      amount: centsToMoney(normalAmountCents),
+      projects: normalProjects.sort((a, b) => b.date.localeCompare(a.date) || a.name.localeCompare(b.name, 'zh-CN'))
+    },
+    longTerm: {
+      count: longTermCount,
+      amount: centsToMoney(longTermAmountCents),
+      projects: [...longTermProjects.values()]
+        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh-CN'))
+        .map(({ amountCents, ...project }) => ({ ...project, amount: centsToMoney(amountCents) }))
+    }
+  };
+}
+
 function getOverviewPeriodLabel(rangeType, startDate, endDate, bounds) {
   if (rangeType === 'custom' && startDate && endDate) {
     return `${String(startDate).slice(0, 10)} ~ ${String(endDate).slice(0, 10)}`;
   }
-  const now = new Date(Date.now() + 8 * 60 * 60 * 1000);
-  if (rangeType === 'year') return String(now.getFullYear());
+  const now = new Date(getBeijingToday());
+  if (rangeType === 'year') return String(now.getUTCFullYear());
   if (rangeType === 'quarter') {
-    return `Q${Math.floor(now.getMonth() / 3) + 1} ${now.getFullYear()}`;
+    return `Q${Math.floor(now.getUTCMonth() / 3) + 1} ${now.getUTCFullYear()}`;
   }
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
 function getOverviewStatusMeta(status) {
@@ -2936,7 +2958,8 @@ function getOverviewStatusMeta(status) {
   return { label: labels[status] || '进行中', tone: 'doing' };
 }
 
-async function fetchAllProjectsForOverview(dataScope = DATA_SCOPE.REAL) {
+// 总览和资金明细共用项目分类，长期项目包含鲜花绿植账本。
+async function fetchAllProjectsForOverview(dataScope = DATA_SCOPE.REAL, projectType = 'all') {
   const MAX_LIMIT = 100;
   const collection = db.collection('projects').where({ dataScope });
   const countResult = await collection.count();
@@ -2951,7 +2974,12 @@ async function fetchAllProjectsForOverview(dataScope = DATA_SCOPE.REAL) {
     );
   }
   const results = await Promise.all(tasks);
-  return results.reduce((list, result) => list.concat(result.data || []), []);
+  const projects = results.reduce((list, result) => list.concat(result.data || []), []);
+  if (projectType === 'long_term') return projects.filter(isRecurringOverviewProject);
+  if (['normal', 'flower_plant'].includes(projectType)) {
+    return projects.filter(project => (project.type || 'normal') === projectType);
+  }
+  return projects;
 }
 
 async function getOverview(params = {}, access) {
@@ -2979,10 +3007,7 @@ async function getOverview(params = {}, access) {
     if (!['all', 'normal', 'long_term', 'flower_plant'].includes(projectType)) {
       return { code: 400, message: '项目类型筛选值无效' };
     }
-    let allProjects = await fetchAllProjectsForOverview(access.dataScope);
-    if (projectType !== 'all') {
-      allProjects = allProjects.filter((project) => (project.type || 'normal') === projectType);
-    }
+    const allProjects = await fetchAllProjectsForOverview(access.dataScope, projectType);
     const allRecords = await fetchAllRecords({ dataScope: access.dataScope });
     const allEntries = buildOverviewEntries(allProjects, allRecords);
     const currentEntries = filterOverviewEntries(allEntries, bounds);
@@ -3008,7 +3033,7 @@ async function getOverview(params = {}, access) {
           status: item.status || '',
           statusLabel: statusMeta.label,
           statusTone: statusMeta.tone,
-          time: item.date || item.createTime,
+          time: item.date.toISOString().slice(0, 10),
           createTime: item.createTime || null
         };
       });
@@ -3071,7 +3096,8 @@ async function getOverview(params = {}, access) {
           netProfitRate: Number(netProfitRate.toFixed(2)),
           trendPercent: Number(trendPercent.toFixed(2))
         },
-        recentProjects
+        recentProjects,
+        orderBreakdown: buildOverviewOrderBreakdown(currentEntries)
       }
     };
   } catch (err) {

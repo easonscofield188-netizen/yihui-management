@@ -24,19 +24,6 @@ function formatMoney(value) {
     : "0.00";
 }
 
-function formatDateTime(value) {
-  if (!value) return "-";
-  const raw = value.$date || value;
-  const date = new Date(raw);
-  if (Number.isNaN(date.getTime())) return "-";
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  const hour = String(date.getHours()).padStart(2, "0");
-  const minute = String(date.getMinutes()).padStart(2, "0");
-  return `${year}-${month}-${day} ${hour}:${minute}`;
-}
-
 function formatDate(date) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -69,11 +56,21 @@ function getDefaultCustomRange(serverToday) {
 function decorateOverview(result) {
   const metrics = (result && result.metrics) || {};
   const trendPercent = Number(metrics.trendPercent || 0);
+  const orderBreakdown = result?.orderBreakdown;
+  const orderSections = orderBreakdown ? [
+    { key: 'normal', label: '常规项目', unit: '单', ...orderBreakdown.normal },
+    { key: 'long_term', label: '长期项目', unit: '条', ...orderBreakdown.longTerm },
+  ].filter(section => result.projectType === 'all' || section.key === result.projectType)
+    .map(section => ({
+      ...section,
+      amountText: section.amount == null ? '' : formatMoney(section.amount),
+      projects: section.projects.map(project => ({ ...project, amountText: formatMoney(project.amount) })),
+    })) : null;
   const recentProjects = Array.isArray(result && result.recentProjects)
     ? result.recentProjects.map((item, index) => ({
       id: item.id || `project-${index}`,
       name: item.name || `订单 #${String(item.id || "").slice(-5).toUpperCase()}`,
-      timeText: formatDateTime(item.time || item.createTime),
+      timeText: String(item.time?.$date || item.time || '').slice(0, 10) || '-',
       amountText: formatMoney(item.amount),
       statusLabel: item.statusLabel || "进行中",
       status: item.status || "",
@@ -90,6 +87,10 @@ function decorateOverview(result) {
 
   return {
     periodLabel: (result && result.periodLabel) || "",
+    orderSections,
+    orderPeriodText: result?.startDate && result?.endDate
+      ? `${result.startDate} ~ ${result.endDate}`
+      : '全部时间',
     metrics: {
       profitText: formatMoney(metrics.profit),
       totalAmountText: formatMoney(metrics.totalAmount),
@@ -117,7 +118,6 @@ const TYPE_OPTIONS = [
   { label: "全部业务", value: "all" },
   { label: "常规项目", value: "normal" },
   { label: "长期项目", value: "long_term" },
-  { label: "鲜花绿植", value: "flower_plant" },
 ];
 
 Page({
@@ -154,6 +154,9 @@ Page({
       netProfitPositive: true,
     },
     recentProjects: [],
+    orderSections: null,
+    orderPeriodText: '',
+    orderBreakdownMode: '',
     customPopupVisible: false,
     customStartDate: "",
     customEndDate: "",
@@ -282,7 +285,7 @@ Page({
   async loadOverview() {
     const requestId = (this.overviewRequestId || 0) + 1;
     this.overviewRequestId = requestId;
-    this.setData({ loading: true, loadingMessage: "正在加载项目总览..." });
+    this.setData({ loading: true, loadingMessage: "正在加载项目总览...", orderSections: null });
     try {
       const isCustom = this.data.customRange.length === 2;
       const result = await api.getProjectOverview({
@@ -308,6 +311,21 @@ Page({
     const id = event.currentTarget.dataset.id;
     if (!id) return;
     wx.navigateTo({ url: `/pages/project-detail/index?id=${id}` });
+  },
+
+  openOrderBreakdown(event) {
+    if (this.data.loading) return;
+    const mode = event.currentTarget.dataset.mode;
+    const sections = this.data.orderSections;
+    if (!sections || (mode === 'amount' && sections.some(section => !section.amountText))) {
+      wx.showToast({ title: '暂时无法查看订单分布', icon: 'none' });
+      return;
+    }
+    this.setData({ orderBreakdownMode: mode });
+  },
+
+  closeOrderBreakdown() {
+    this.setData({ orderBreakdownMode: '' });
   },
 
   openFinancialProjects(event) {

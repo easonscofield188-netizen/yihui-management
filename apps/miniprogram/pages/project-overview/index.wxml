@@ -8,7 +8,7 @@
   <view class="overview-nav-placeholder" style="height: {{navHeight}}px;"></view>
 
   <view class="overview-content">
-    <!-- 业务分类筛选栏（全部 / 常规项目 / 长期项目 / 鲜花绿植） -->
+    <!-- 业务分类筛选栏 -->
     <view class="type-filter-row">
       <view class="type-list">
         <view
@@ -48,12 +48,18 @@
         <view class="trend-badge {{metrics.trendPositive ? 'up' : 'down'}}">{{metrics.trendText}}</view>
       </view>
       <view class="hero-grid">
-        <view class="hero-metric">
-          <view class="hero-metric-label">总订单金额</view>
+        <view class="hero-metric" hover-class="order-metric-pressed" aria-role="button" data-mode="amount" bindtap="openOrderBreakdown">
+          <view class="hero-metric-label order-metric-label">
+            <text>总订单金额</text>
+            <t-icon name="chevron-right" size="26rpx" color="#d6e3ff" />
+          </view>
           <view class="hero-metric-value">¥{{metrics.totalAmountText}}</view>
         </view>
-        <view class="hero-metric">
-          <view class="hero-metric-label">总订单数量</view>
+        <view class="hero-metric" hover-class="order-metric-pressed" aria-role="button" data-mode="count" bindtap="openOrderBreakdown">
+          <view class="hero-metric-label order-metric-label">
+            <text>总订单数量</text>
+            <t-icon name="chevron-right" size="26rpx" color="#d6e3ff" />
+          </view>
           <view class="hero-metric-value">{{metrics.orderCountText}}</view>
         </view>
       </view>
@@ -186,6 +192,41 @@
     </view>
   </view>
 </view>
+
+<t-popup visible="{{orderBreakdownMode !== ''}}" placement="bottom" close-on-overlay-click bindvisible-change="closeOrderBreakdown">
+  <view class="custom-popup">
+    <view class="order-popup-header">
+      <view>
+        <view class="custom-popup-title">{{orderBreakdownMode === 'amount' ? '订单金额分布' : '订单分布'}}</view>
+        <view class="order-period">
+          <text>{{orderPeriodText}} · </text>
+          <text wx:if="{{orderBreakdownMode === 'amount'}}">合计 ¥{{metrics.totalAmountText}}</text>
+          <text wx:else>共 {{metrics.orderCountText}} 笔</text>
+        </view>
+      </view>
+      <view class="order-close" aria-role="button" aria-label="关闭订单分布" bindtap="closeOrderBreakdown">
+        <t-icon name="close" size="36rpx" color="#536174" />
+      </view>
+    </view>
+    <scroll-view class="order-list" scroll-y>
+      <view class="order-section" wx:for="{{orderSections}}" wx:for-item="section" wx:key="key">
+        <view class="order-section-header">
+          <text>{{section.label}}</text>
+          <text class="order-count" wx:if="{{orderBreakdownMode === 'amount'}}">¥{{section.amountText}}</text>
+          <text class="order-count" wx:else>{{section.count}} {{section.unit}}</text>
+        </view>
+        <view class="order-empty" wx:if="{{!section.projects.length}}">当前范围暂无{{section.label}}</view>
+        <view class="order-row" wx:for="{{section.projects}}" wx:key="id" data-id="{{item.id}}" aria-role="button" bindtap="openProject">
+          <text class="order-project-name">{{item.name || '未命名项目'}}</text>
+          <text class="order-row-meta" wx:if="{{orderBreakdownMode === 'amount'}}">¥{{item.amountText}}</text>
+          <text class="order-row-meta" wx:elif="{{section.key === 'long_term'}}">{{item.count}} 条</text>
+          <text class="order-row-meta" wx:elif="{{item.date}}">{{item.date}}</text>
+          <t-icon name="chevron-right" size="28rpx" color="#637586" />
+        </view>
+      </view>
+    </scroll-view>
+  </view>
+</t-popup>
 
 <t-popup visible="{{customPopupVisible}}" placement="bottom" close-on-overlay-click bindvisible-change="closeCustomPopup">
   <view class="custom-popup" catchtap="stopPropagation">

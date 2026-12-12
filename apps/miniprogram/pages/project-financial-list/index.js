@@ -88,11 +88,7 @@ function decorateProject(project, type) {
     costText: money(isUnpaidCost ? project.unpaidCostAmount : project.payableAmount),
     profitText: money(project.profitAmount),
     profitPositive: Number.isFinite(profitAmount) ? profitAmount >= 0 : true,
-    deliveryDateText: dateText(
-      project.startDate
-      || project.completionTime
-      || (project.period && project.period[1])
-    ),
+    deliveryDateText: dateText(project.statisticsDate),
   };
 }
 
