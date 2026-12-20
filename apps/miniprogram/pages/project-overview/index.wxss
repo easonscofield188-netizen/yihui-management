@@ -1,3 +1,4 @@
+/* 项目总览页面样式：控制顶部导航、筛选栏、核心指标卡片及弹窗布局 */
 page {
   background: #f9f9ff;
 }
@@ -329,6 +330,20 @@ page {
 
 .cost-card-full .metric-label {
   margin-top: 0;
+}
+
+.cost-label-row {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+}
+
+.cost-help-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4rpx 8rpx;
+  margin: -4rpx -8rpx;
 }
 
 .cost-card-full .metric-value {

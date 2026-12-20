@@ -1,3 +1,6 @@
+/**
+ * 小程序项目总览页：展示业务分类与时间区间内的利润、订单、成本、运营支出及近期订单统计
+ */
 const api = require("../../utils/api");
 
 const RANGE_OPTIONS = [
@@ -352,6 +355,28 @@ Page({
 
   openExpenseList() {
     wx.navigateTo({ url: "/pages/expense-list/index" });
+  },
+
+  // 展示总项目成本统计范围与计算逻辑说明
+  showProjectCostExplain() {
+    wx.showModal({
+      title: '总项目成本计算说明',
+      content: '统计规则：汇总当前筛选范围内所有常规项目、长期项目及鲜花绿植流水的订单直接成本（含已支付与待支付成本）。\n\n不含费用：不包含房租、水电、物业、办公行政等公司日常运营支出（此类支出单独统计在下方“公司运营支出”中，避免在综合净利润里重复扣减）。',
+      showCancel: false,
+      confirmText: '我知道了',
+      confirmColor: '#2E9F8B',
+    });
+  },
+
+  // 展示运营效率中总利润率与总成本率的计算规则说明
+  showEfficiencyExplain() {
+    wx.showModal({
+      title: '运营效率计算说明',
+      content: '1. 总利润率 (Margin) = 纯项目利润 ÷ 总订单金额 × 100%（纯项目利润 = 总订单金额 - 总项目成本）\n\n2. 总成本率 (Ratio) = 总项目成本 ÷ 总订单金额 × 100%\n\n说明：总订单金额为 0 时两项均为 0.0%。两项指标仅按订单直接成本计算，不含房租、水电、物业、办公行政等公司日常运营支出；扣除日常运营支出后的比率请查看下方“综合净利率”。',
+      showCancel: false,
+      confirmText: '我知道了',
+      confirmColor: '#2E9F8B',
+    });
   },
 
   stopPropagation() {},

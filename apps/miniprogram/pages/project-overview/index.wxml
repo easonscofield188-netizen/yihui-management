@@ -1,3 +1,4 @@
+<!-- 项目总览页面：展示多业务与多时间维度的利润、成本、公司运营支出及近期订单概览 -->
 <view class="overview-page">
   <view class="overview-nav" style="height: {{navHeight}}px; padding-top: {{statusBarHeight}}px;">
     <view class="nav-back" bindtap="goBack">
@@ -85,7 +86,13 @@
       <view class="metric-card cost-card cost-card-full">
         <view class="metric-icon cost-icon"><t-icon name="bill" size="34rpx" color="#1d4ed8" /></view>
         <view class="metric-copy">
-          <view class="metric-label">总项目成本</view>
+          <!-- 点击红色问号查看总项目成本的计算口径说明 -->
+          <view class="metric-label cost-label-row">
+            <text>总项目成本</text>
+            <view class="cost-help-btn" aria-role="button" aria-label="查看总项目成本计算说明" bindtap="showProjectCostExplain">
+              <t-icon name="help-circle" size="28rpx" color="#dc2626" />
+            </view>
+          </view>
           <view class="metric-value cost-value">{{metrics.costText}}</view>
         </view>
       </view>
@@ -96,6 +103,10 @@
         <view class="efficiency-title">
           <t-icon name="chart" size="36rpx" color="#002045" />
           <text>运营效率</text>
+          <!-- 点击红色问号查看总利润率与总成本率的计算规则 -->
+          <view class="cost-help-btn" aria-role="button" aria-label="查看运营效率计算说明" bindtap="showEfficiencyExplain">
+            <t-icon name="help-circle" size="30rpx" color="#dc2626" />
+          </view>
         </view>
         <text class="period-label">{{periodLabel}}</text>
       </view>
