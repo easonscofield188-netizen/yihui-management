@@ -108,7 +108,8 @@
             <view wx:else class="type-badge normal-badge">
               <text>常规</text>
             </view>
-            <text class="project-code">{{item.cardHeaderDateText}}</text>
+            <text wx:if="{{isSuperAdmin}}" class="project-code">{{item.cardHeaderDateText}}</text>
+            <view wx:else class="project-name inline-project-name">{{item.cardTitle}}</view>
           </view>
           <view class="status-badge status-{{item.status}}">
             <t-icon wx:if="{{item.usesCheckIcon}}" name="check-circle" size="25rpx" color="{{item.statusIconColor}}" />
@@ -116,8 +117,8 @@
           </view>
         </view>
 
+        <view wx:if="{{isSuperAdmin}}" class="project-name">{{item.cardTitle}}</view>
         <block wx:if="{{item.isServiceRecord}}">
-          <view class="project-name">{{item.name}}</view>
           <view class="client-row" wx:if="{{item.client && item.client !== item.projectName}}">
             <t-icon name="building-1" size="28rpx" color="#74777f" />
             <text>{{item.client}}</text>
@@ -128,14 +129,12 @@
           </view>
         </block>
         <block wx:elif="{{item.type === 'long_term'}}">
-          <view class="project-name">{{item.client || item.name}}</view>
           <view class="client-row" wx:if="{{item.name && item.name !== item.client}}">
             <t-icon name="assignment" size="28rpx" color="#74777f" />
             <text>{{item.name}}</text>
           </view>
         </block>
         <block wx:else>
-          <view class="project-name">{{item.name}}</view>
           <view class="client-row" wx:if="{{item.type !== 'flower_plant'}}"><t-icon name="building-1" size="30rpx" color="#43474e" /><text>{{item.client || '未填写客户'}}</text></view>
         </block>
 

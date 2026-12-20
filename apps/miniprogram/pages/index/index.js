@@ -102,6 +102,7 @@ function decorateProject(project) {
   const profitAmount = Number(project.profitAmount);
   return {
     ...project,
+    cardTitle: isSummary && project.type === 'long_term' ? (project.client || project.name) : project.name,
     projectCode: project.projectCode || project.code || project.projectNo ||
       `PRJ-${String(project._id || "").slice(-8).toUpperCase()}`,
     cardHeaderDateText: (() => {
