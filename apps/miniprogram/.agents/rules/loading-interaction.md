@@ -1,7 +1,6 @@
 ---
+trigger: always_on
 description: 全局数据加载与提交 Loading 交互规范：每个页面加载数据或提交时屏幕中间必须有 loading 遮罩提示效果，按钮上的 loading 效果去除。
-globs: ["**/*.js", "**/*.wxml", "**/*.vue"]
-always_on: true
 ---
 
 # 全局数据加载与提交 Loading 交互规范
