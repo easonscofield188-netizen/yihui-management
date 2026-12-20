@@ -247,12 +247,14 @@ page { background: #F4F7F6; }
 .status-in_cooperation .status-dot {
   background: #4f46e5;
 }
+.status-unsettled,
 .status-terminated {
   border: 2rpx solid #fca5a5;
   background: #fef2f2;
   color: #991b1b;
   font-weight: 700;
 }
+.status-unsettled .status-dot,
 .status-terminated .status-dot {
   background: #dc2626;
 }
@@ -281,6 +283,11 @@ page { background: #F4F7F6; }
 
 .project-name { margin-top: 24rpx; overflow: hidden; color: #121c2c; font-size: 34rpx; font-weight: 700; line-height: 48rpx; text-overflow: ellipsis; white-space: nowrap; }
 .client-row { display: flex; align-items: center; gap: 10rpx; margin-top: 12rpx; color: #43474e; font-size: 27rpx; line-height: 38rpx; }
+.service-parent {
+  color: #176b58;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
 .delivery-row { display: flex; align-items: center; justify-content: space-between; gap: 10rpx; margin-top: 12rpx; color: #74777f; font-size: 24rpx; line-height: 36rpx; }
 .delivery-left { display: flex; align-items: center; gap: 8rpx; }
 .delivery-date { margin-left: 8rpx; color: #43474e; font-weight: 600; }

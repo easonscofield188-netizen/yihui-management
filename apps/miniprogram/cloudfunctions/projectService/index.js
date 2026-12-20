@@ -821,6 +821,24 @@ function getServiceDateCondition(startDate, endDate) {
   return db.command.gte(startDate).and(db.command.lte(endDate));
 }
 
+const SERVICE_SCENE_LABELS = {
+  routine_maintenance: '日常维护',
+  daily_maintenance: '日常维护',
+  company_scenery: '公司布景',
+  store_landscaping: '门店造景',
+  government_unit: '机关单位',
+  private_residence: '私人住宅',
+  commercial_space: '商业空间',
+  flower_supply: '鲜花供应',
+  plant_supply: '绿植供应'
+};
+
+// 首页和详情共用服务内容，兼容仅保存场景编码的旧流水。
+function getServiceContent(record) {
+  const content = String(record.content || '').trim();
+  return SERVICE_SCENE_LABELS[content] || content || SERVICE_SCENE_LABELS[record.scene] || '服务记录';
+}
+
 async function listServiceRecords(params, access) {
   const { projectId, page = 1, pageSize = 20, startDate = '', endDate = '', includePeriodMetrics = false } = params || {};
   if (!projectId) return { code: 400, message: '缺少项目 ID' };
@@ -836,12 +854,14 @@ async function listServiceRecords(params, access) {
   if (!project) return { code: 404, message: '项目不存在或无权访问' };
 
   const recordWhere = { projectId, dataScope: access.dataScope };
+  const recordId = String(params.recordId || '').trim();
+  if (recordId) recordWhere._id = recordId;
   if (serviceDate) recordWhere.serviceDate = serviceDate;
   let countRes = await db.collection(SERVICE_RECORDS_COLLECTION).where(recordWhere).count();
   let total = countRes.total || 0;
 
   // 自动自愈补齐：若长期合作项目的履约记录为空，自动根据项目首次创建数据生成首笔服务履约记录
-  if (total === 0 && !serviceDate && includePeriodMetrics !== true && !access.isReview) {
+  if (total === 0 && !recordId && !serviceDate && includePeriodMetrics !== true && !access.isReview) {
     try {
       const proj = project;
       const initialDate = String(proj.startDate || proj.completedTime || '').slice(0, 10);
@@ -850,16 +870,8 @@ async function listServiceRecords(params, access) {
         const numReceived = Number(proj.receivedAmount) || 0;
         const costsData = Array.isArray(proj.costs) ? proj.costs : [];
         const recordCostAmount = Number(proj.payableAmount) || costsData.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
-        const SCENE_LABEL_MAP = {
-          daily_maintenance: '日常维护',
-          company_scenery: '公司布景',
-          store_landscaping: '门店造景',
-          government_unit: '机关单位',
-          private_residence: '私人住宅',
-          commercial_space: '商业空间'
-        };
         const projScene = proj.scene || 'daily_maintenance';
-        const sceneLabel = proj.sceneLabel || SCENE_LABEL_MAP[projScene] || '日常维护';
+        const sceneLabel = proj.sceneLabel || SERVICE_SCENE_LABELS[projScene] || '日常维护';
         const firstRecord = {
           projectId,
           dataScope: access.dataScope,
@@ -895,25 +907,12 @@ async function listServiceRecords(params, access) {
     .limit(currentPageSize)
     .get();
 
-  const SCENE_LABEL_MAP = {
-    routine_maintenance: '日常维护',
-    daily_maintenance: '日常维护',
-    company_scenery: '公司布景',
-    store_landscaping: '门店造景',
-    government_unit: '机关单位',
-    private_residence: '私人住宅',
-    commercial_space: '商业空间'
-  };
-
   const rawList = listRes.data || [];
   const normalizedList = rawList.map((item) => {
-    let cleanContent = String(item.content || '').trim();
+    const cleanContent = getServiceContent(item);
     let cleanScene = item.scene;
     if (!cleanScene) {
-      cleanScene = Object.keys(SCENE_LABEL_MAP).find(k => SCENE_LABEL_MAP[k] === cleanContent) || 'daily_maintenance';
-    }
-    if (!cleanContent || cleanContent.includes('长期合作') || cleanContent === '首次服务履约' || SCENE_LABEL_MAP[cleanContent]) {
-      cleanContent = SCENE_LABEL_MAP[cleanContent] || SCENE_LABEL_MAP[cleanScene] || '日常维护';
+      cleanScene = Object.keys(SERVICE_SCENE_LABELS).find(k => SERVICE_SCENE_LABELS[k] === cleanContent) || 'daily_maintenance';
     }
     const unifiedVouchers = Array.isArray(item.voucherFileIds) ? [...item.voucherFileIds] : (Array.isArray(item.vouchers) ? [...item.vouchers] : []);
     (item.costs || []).forEach(c => {
@@ -938,9 +937,9 @@ async function listServiceRecords(params, access) {
   // 首次加载时按完整区间汇总，后续分页只返回流水。
   let periodMetrics;
   if (includePeriodMetrics === true && currentPage === 1 && isRecurringOverviewProject(project)) {
-    const records = total ? await fetchAllRecords(recordWhere, {
+    const records = total <= currentPageSize ? rawList : await fetchAllRecords(recordWhere, {
       projectId: true, serviceDate: true, receivableAmount: true, receivedAmount: true, costAmount: true, costs: true
-    }) : [];
+    });
     periodMetrics = buildOverviewMetrics(buildOverviewEntries([project], records));
   }
 
@@ -2451,7 +2450,7 @@ function sortProjectsByDeliveryDate(projects, sortOrder = 'desc') {
   const isAsc = sortOrder === 'asc';
   const items = projects.map((project) => {
     const rawDate = isRecurringOverviewProject(project)
-      ? project.latestServiceRecordDate
+      ? (project.recordId ? project.serviceDate : project.latestServiceRecordDate)
       : (project.latestServiceDate || project.startDate || project.completionTime || (project.period && project.period[1]));
     let sortDate = '';
     if (rawDate) {
@@ -2464,7 +2463,7 @@ function sortProjectsByDeliveryDate(projects, sortOrder = 'desc') {
         if (!Number.isNaN(parsed.getTime())) sortDate = getBeijingToday(parsed.getTime());
       }
     }
-    const rawCreate = project.createTime ? (project.createTime.$date || project.createTime) : 0;
+    const rawCreate = !project.recordId && project.createTime ? (project.createTime.$date || project.createTime) : 0;
     const createTs = rawCreate ? new Date(rawCreate).getTime() : 0;
     return { project, sortDate, createTs: Number.isFinite(createTs) ? createTs : 0 };
   });
@@ -2482,6 +2481,68 @@ function sortProjectsByDeliveryDate(projects, sortOrder = 'desc') {
   });
 
   return items.map(item => item.project);
+}
+
+// 全部项目按单笔业务筛选、排序和分页，服务记录仅携带卡片所需字段。
+async function listProjectCards(access, { page, pageSize, keyword, year, status, sortBy, sortOrder }) {
+  const [projects, records] = await Promise.all([
+    fetchAllProjectsForOverview(access.dataScope),
+    fetchAllRecords({ dataScope: access.dataScope }, {
+      projectId: true, serviceDate: true, content: true, scene: true, clientName: true,
+      createdAt: true, createdTimestamp: true,
+      receivableAmount: true, receivedAmount: true, costAmount: true, costs: true
+    })
+  ]);
+  const search = keyword.toLowerCase();
+  const cards = [];
+  const projectIds = [];
+  for (const entry of buildOverviewEntries(projects, records)) {
+    const { sourceProject: project, sourceRecord: record } = entry;
+    if (year && entry.date?.getUTCFullYear() !== year) continue;
+    if (status && project.status !== status) continue;
+    const name = record ? getServiceContent(record) : project.name;
+    if (search && ![name, entry.client, project.name, project.client, project.projectCode, project.code, project.projectNo]
+      .some(value => String(value || '').toLowerCase().includes(search))) continue;
+    if (!record) {
+      cards.push(enrichProjectFinancials(project));
+      projectIds.push(project._id);
+      continue;
+    }
+    const metrics = buildOverviewMetrics([entry]);
+    // 单笔卡片展示该笔流水的创建日，补录时它可能与交付日不同。
+    const createdDate = toOverviewDate(record.createdAt) || toOverviewDate(record.createdTimestamp);
+    cards.push({
+      _id: `service-${entry.id}`,
+      recordId: entry.id,
+      projectId: entry.projectId,
+      projectName: project.name || project.client || entry.projectId,
+      type: project.type,
+      name,
+      client: entry.client,
+      createTime: createdDate ? createdDate.toISOString().slice(0, 10) : '',
+      serviceDate: record.serviceDate,
+      status: metrics.unpaidAmount > 0 ? 'unsettled' : 'closed',
+      amount: metrics.totalAmount,
+      unreceivedAmount: metrics.unpaidAmount,
+      payableAmount: metrics.totalCost,
+      profitAmount: metrics.profit,
+      profitRate: metrics.profitRate
+    });
+  }
+  const direction = sortOrder === 'asc' ? 1 : -1;
+  const sorted = !sortBy || sortBy === 'deliveryDate'
+    ? sortProjectsByDeliveryDate(cards, sortOrder)
+    : cards.sort((a, b) => direction * (a[sortBy] - b[sortBy]) || a._id.localeCompare(b._id));
+  const start = (page - 1) * pageSize;
+  return {
+    code: 0, message: '查询成功',
+    data: {
+      list: sorted.slice(start, start + pageSize),
+      page, pageSize, total: sorted.length, hasMore: start + pageSize < sorted.length,
+      // 批量删除只接受项目 ID，避免将单条服务记录误选为整个长期项目。
+      ...(access.role === ADMIN_SUPER_ROLE && page === 1 ? { selectableProjectIds: projectIds } : {})
+    }
+  };
 }
 
 async function listProjects(params, access) {
@@ -2528,6 +2589,13 @@ async function listProjects(params, access) {
   const currentPage = Math.max(1, Number(page) || 1);
   const currentPageSize = Math.min(50, Math.max(1, Number(pageSize) || 20));
   try {
+    if (params?.expandServiceRecords === true && !normalizedProjectType) {
+      return await listProjectCards(access, {
+        page: currentPage, pageSize: currentPageSize, keyword: normalizedKeyword,
+        year: hasYear ? normalizedYear : null, status: normalizedStatus,
+        sortBy: normalizedSortBy, sortOrder: normalizedSortOrder
+      });
+    }
     const _ = db.command;
     // CloudBase 多次链式 where 会覆盖前一次条件，必须合并为一个 AND，
     // 否则切换“常规/长期”标签时会丢失 dataScope 过滤并泄露真实项目。
@@ -3096,7 +3164,7 @@ async function fetchAllProjectsForOverview(dataScope = DATA_SCOPE.REAL, projectT
   const tasks = [];
   for (let i = 0; i < batchCount; i += 1) {
     tasks.push(
-      collection.orderBy('createTime', 'desc').skip(i * MAX_LIMIT).limit(MAX_LIMIT).get()
+      collection.orderBy('_id', 'asc').skip(i * MAX_LIMIT).limit(MAX_LIMIT).get()
     );
   }
   const results = await Promise.all(tasks);

@@ -32,7 +32,7 @@
     <view class="selection-toolbar" wx:if="{{selectionMode}}">
       <view class="selection-cancel" bindtap="cancelProjectSelection">取消</view>
       <view class="selection-count">已选择 {{selectedIds.length}} 个</view>
-      <view class="selection-action" bindtap="toggleSelectAllProjects">{{allSelected ? '取消全选' : '全选'}}</view>
+      <view class="selection-action" bindtap="toggleSelectAllProjects">{{allSelected ? '取消全选' : (projectType ? '全选' : '全选常规项目')}}</view>
       <view class="selection-delete {{selectedIds.length && !deleting ? '' : 'disabled'}}" bindtap="deleteSelectedProjects">删除</view>
     </view>
   </view>
@@ -44,7 +44,7 @@
         <t-icon name="search" size="36rpx" color="#74777f" bindclick="onSearch" />
         <input
           class="search-input"
-          placeholder="搜索项目名称..."
+          placeholder="{{projectType ? '搜索项目名称...' : '搜索项目、客户或服务内容'}}"
           placeholder-class="search-placeholder"
           value="{{keyword}}"
           confirm-type="search"
@@ -89,12 +89,12 @@
   </view>
 
   <view class="project-list">
-    <view wx:for="{{projects}}" wx:key="_id" class="project-card {{item.isLongTerm ? 'longterm-card' : ''}} {{item.isClosed ? 'closed-card' : ''}} {{selectionMode ? 'selecting' : ''}} {{item.selected ? 'selected' : ''}}" data-id="{{item._id}}" bindtap="openProject" bindlongpress="enterProjectSelection">
+    <view wx:for="{{projects}}" wx:key="_id" class="project-card {{item.isLongTerm ? 'longterm-card' : ''}} {{item.isClosed ? 'closed-card' : ''}} {{selectionMode && !item.isServiceRecord ? 'selecting' : ''}} {{item.selected ? 'selected' : ''}}" data-id="{{item._id}}" data-record-id="{{item.recordId}}" data-project-id="{{item.projectId}}" bindtap="openProject" bindlongpress="enterProjectSelection">
       <view class="card-accent {{item.isLongTerm ? 'longterm-accent' : ''}}"></view>
       <view class="card-body">
         <view class="project-meta">
           <view class="project-meta-left">
-            <view wx:if="{{selectionMode}}" class="selection-check" data-id="{{item._id}}" catchtap="onProjectSelectionTap">
+            <view wx:if="{{selectionMode && !item.isServiceRecord}}" class="selection-check" data-id="{{item._id}}" catchtap="onProjectSelectionTap">
               <t-icon name="{{item.selected ? 'check-circle-filled' : 'circle'}}" size="42rpx" color="{{item.selected ? '#1a365d' : '#a9b0bb'}}" />
             </view>
             <view wx:if="{{item.type === 'long_term'}}" class="type-badge longterm-badge">
@@ -116,8 +116,18 @@
           </view>
         </view>
 
-        <!-- 长期项目主标题显示客户名称，常规项目显示项目名称 -->
-        <block wx:if="{{item.type === 'long_term'}}">
+        <block wx:if="{{item.isServiceRecord}}">
+          <view class="project-name">{{item.name}}</view>
+          <view class="client-row" wx:if="{{item.client && item.client !== item.projectName}}">
+            <t-icon name="building-1" size="28rpx" color="#74777f" />
+            <text>{{item.client}}</text>
+          </view>
+          <view class="client-row service-parent">
+            <t-icon name="assignment" size="28rpx" color="#176b58" />
+            <text>所属项目 · {{item.projectName}}</text>
+          </view>
+        </block>
+        <block wx:elif="{{item.type === 'long_term'}}">
           <view class="project-name">{{item.client || item.name}}</view>
           <view class="client-row" wx:if="{{item.name && item.name !== item.client}}">
             <t-icon name="assignment" size="28rpx" color="#74777f" />
@@ -130,7 +140,7 @@
         </block>
 
         <!-- 长期项目与鲜花绿植账本同时展示交付日期和累计单据数。 -->
-        <view class="delivery-row" wx:if="{{item.isLongTerm}}">
+        <view class="delivery-row" wx:if="{{item.isSummary}}">
           <view class="delivery-left">
             <t-icon name="calendar" size="29rpx" color="#74777f" />
             <text>交付日期</text>
@@ -156,12 +166,12 @@
             <text class="amount-value">￥{{item.unreceivedText}}</text>
           </view>
           <view class="amount-cell cost">
-            <view class="amount-label"><t-icon wx:if="{{!item.isClosed}}" name="arrow-up" size="28rpx" color="#43474e" /><text>{{item.isLongTerm ? '累计支出' : '项目成本'}}</text></view>
+            <view class="amount-label"><t-icon wx:if="{{!item.isClosed}}" name="arrow-up" size="28rpx" color="#43474e" /><text>{{item.isSummary ? '累计支出' : (item.isServiceRecord ? '本次支出' : '项目成本')}}</text></view>
             <text class="amount-value">￥{{item.costText}}</text>
           </view>
           <view class="amount-cell profit">
             <view class="profit-summary-item">
-              <view class="amount-label"><t-icon name="chart-line" size="28rpx" color="{{item.profitPositive ? '#137047' : '#ba1a1a'}}" /><text>{{item.isLongTerm ? '累计利润' : '项目利润'}}</text></view>
+              <view class="amount-label"><t-icon name="chart-line" size="28rpx" color="{{item.profitPositive ? '#137047' : '#ba1a1a'}}" /><text>{{item.isSummary ? '累计利润' : (item.isServiceRecord ? '本次利润' : '项目利润')}}</text></view>
               <text class="amount-value {{item.profitPositive ? 'profit-positive' : 'profit-negative'}}">￥{{item.profitText}}</text>
             </view>
             <view class="profit-rate-summary {{item.profitPositive ? '' : 'negative'}}">
@@ -172,7 +182,7 @@
         </view>
 
         <!-- 长期项目与鲜花绿植账本的快捷记账入口 -->
-        <view class="longterm-card-footer" wx:if="{{item.isLongTerm && !selectionMode}}">
+        <view class="longterm-card-footer" wx:if="{{item.isSummary && !selectionMode}}">
           <view class="quick-record-pill-btn" data-id="{{item._id}}" data-name="{{item.name}}" data-type="{{item.type}}" catchtap="openServiceRecordModal">
             <t-icon name="add-circle" size="30rpx" color="#002045" />
             <text>点击添加一条新的服务内容 / 收支</text>
@@ -186,7 +196,7 @@
       <view class="empty-title">暂无匹配项目</view><view>可更换年份、类型或状态后重试</view>
     </view>
     <view class="loading" wx:if="{{loading && !queryLoading}}"><t-loading size="36rpx" theme="circular" /><text>正在加载项目...</text></view>
-    <view class="list-end-hint" wx:if="{{!loading && projects.length > 0}}">
+    <view class="list-end-hint" wx:if="{{!loading && !hasMore && projects.length > 0}}">
       <view class="list-end-line"></view>
       <text>没有更多项目了</text>
       <view class="list-end-line"></view>

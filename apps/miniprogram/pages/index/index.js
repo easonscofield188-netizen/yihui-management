@@ -25,6 +25,7 @@ const LONG_TERM_STATUS_OPTIONS = [
 ];
 const STATUS_OPTIONS = NORMAL_STATUS_OPTIONS;
 const STATUS_LABELS = {
+  unsettled: '未结清',
   negotiating: "洽谈中", constructing: "施工中", completed: "已交付",
   settling: "结算中", closed: "已结清", archived: "已归档", in_cooperation: "合作中", terminated: "已终止",
 };
@@ -89,7 +90,9 @@ function loadingYearText(filterYear) {
 
 function decorateProject(project) {
   const isClosed = ["closed", "archived"].includes(project.status);
+  const isServiceRecord = Boolean(project.recordId);
   const isLongTerm = ['long_term', 'flower_plant'].includes(project.type);
+  const isSummary = isLongTerm && !isServiceRecord;
   const usesCheckIcon = ["completed", "closed", "archived"].includes(project.status);
   const statusIconColors = {
     completed: "#002045",
@@ -102,7 +105,7 @@ function decorateProject(project) {
     projectCode: project.projectCode || project.code || project.projectNo ||
       `PRJ-${String(project._id || "").slice(-8).toUpperCase()}`,
     cardHeaderDateText: (() => {
-      const text = dateText(isLongTerm ? project.earliestServiceRecordDate : project.createTime);
+      const text = dateText(isSummary ? project.earliestServiceRecordDate : project.createTime);
       if (!text || text === "未设置") return "未设置";
       const matched = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
       if (!matched) return text;
@@ -115,18 +118,20 @@ function decorateProject(project) {
     usesCheckIcon,
     statusIconColor: statusIconColors[project.status] || "#002045",
     isLongTerm,
+    isServiceRecord,
+    isSummary,
     serviceRecordsLabel: project.type === "flower_plant"
       ? `已记录 ${Number(project.serviceRecordsCount) || 0} 笔`
       : `已履约 ${Number(project.serviceRecordsCount) || 0} 次`,
-    amountLabel: isLongTerm ? '累计订单金额' : '订单金额',
+    amountLabel: isSummary ? '累计订单金额' : '订单金额',
     amountText: money(project.amount),
     unreceivedText: money(project.unreceivedAmount),
     costText: money(project.payableAmount),
     profitText: money(project.profitAmount),
     profitRateText: `${Number(project.profitRate || 0).toFixed(1)}%`,
     profitPositive: Number.isFinite(profitAmount) ? profitAmount >= 0 : true,
-    deliveryDateText: dateText(
-      isLongTerm
+    deliveryDateText: isServiceRecord ? dateText(project.serviceDate) : dateText(
+      isSummary
         ? project.latestServiceRecordDate
         : (project.latestServiceDate || project.startDate || project.completionTime || (project.period && project.period[1]))
     ),
@@ -566,8 +571,14 @@ Page({
   },
 
   openProject(event) {
-    const id = String(event.currentTarget.dataset.id || "");
+    const { id, recordId, projectId } = event.currentTarget.dataset;
     if (!id) return;
+    if (recordId) {
+      if (!this.data.selectionMode && projectId) {
+        wx.navigateTo({ url: `/pages/project-detail/index?id=${encodeURIComponent(projectId)}&recordId=${encodeURIComponent(recordId)}` });
+      }
+      return;
+    }
     if (this.longPressedId === id) {
       this.longPressedId = "";
       return;
@@ -580,7 +591,7 @@ Page({
   },
 
   enterProjectSelection(event) {
-    if (!this.data.isSuperAdmin || this.data.deleting) return;
+    if (!this.data.isSuperAdmin || this.data.deleting || event.currentTarget.dataset.recordId) return;
     const id = String(event.currentTarget.dataset.id || "");
     if (!id) return;
     this.longPressedId = id;
@@ -611,7 +622,7 @@ Page({
 
   applyProjectSelection(selectedIds, selectionMode = this.data.selectionMode) {
     const selectedSet = new Set(selectedIds);
-    const total = Number(this.data.total) || this.data.projects.length;
+    const total = this.selectableProjectIds?.length ?? this.data.total;
     this.setData({
       selectionMode,
       selectedIds,
@@ -633,11 +644,16 @@ Page({
       this.applyProjectSelection([], true);
       return;
     }
+    if (this.selectableProjectIds) {
+      this.applyProjectSelection(this.selectableProjectIds, true);
+      return;
+    }
     try {
       this.setData({ loading: true });
       const status = this.data.statusOptions[this.data.statusIndex].value;
       const year = this.data.filterYear === ALL_YEARS_VALUE ? undefined : Number(this.data.filterYear);
       const result = await api.listProjectIds({
+        projectType: this.data.projectType || 'normal',
         keyword: this.data.keyword.trim(),
         status,
         ...(year ? { year } : {}),
@@ -709,6 +725,7 @@ Page({
       const result = await api.listProjects({
         page,
         pageSize: 20,
+        expandServiceRecords: !this.data.projectType,
         includeServiceRecordDates: true,
         keyword: this.data.keyword.trim(),
         status,
@@ -722,6 +739,7 @@ Page({
         selected: selectedSet.has(item._id),
       }));
       if (requestId !== this.projectRequestId) return;
+      if (reset) this.selectableProjectIds = result.selectableProjectIds;
       this.setData({
         projects: reset ? incoming : this.data.projects.concat(incoming),
         total: result.total || 0,

@@ -157,6 +157,7 @@ Page({
     windowHeight: 667,
     serviceRecords: [],
     servicePeriod: null,
+    serviceRecordId: '',
     useOverviewMetrics: false,
     serviceModalVisible: false,
     activeRecord: null,
@@ -174,7 +175,8 @@ Page({
       ...getNavMetrics(),
       projectId: options.id || "",
       servicePeriod,
-      useOverviewMetrics: fromOverview === '1' || Boolean(servicePeriod),
+      serviceRecordId: options.recordId || '',
+      useOverviewMetrics: fromOverview === '1' || Boolean(servicePeriod || options.recordId),
       canWrite: WRITE_ROLES.includes(user.role),
       windowHeight: systemInfo.windowHeight || systemInfo.screenHeight || 667,
     });
@@ -227,6 +229,7 @@ Page({
         page,
         pageSize: 50,
         ...this.data.servicePeriod,
+        recordId: this.data.serviceRecordId,
         includePeriodMetrics: this.data.useOverviewMetrics && page === 1,
       });
       if (page === 1) periodMetrics = result?.periodMetrics;
@@ -254,7 +257,7 @@ Page({
       const refreshedVouchers = await this.refreshVoucherUrls(vouchers || []);
       const completionImages = await this.refreshCompletionImageUrls(project && project.completionImageFileIds);
       // 筛选后的末条记录可能并非初始记录，避免将项目级凭证挂到该条记录。
-      const fallbackVouchers = this.data.servicePeriod ? [] : (vouchers || []);
+      const fallbackVouchers = this.data.servicePeriod || this.data.serviceRecordId ? [] : (vouchers || []);
       const serviceRecords = await this.refreshRecordVouchers(records, fallbackVouchers);
       this.setData({
         project: decorateProject(project, config, periodMetrics),
@@ -376,10 +379,7 @@ Page({
 
       const voucherUrls = fileIds.map((fid) => urlMap[fid] || fid).filter(Boolean);
       const rawContent = String(rec.content || rec.scene || "日常维护").trim();
-      const displayContent =
-        SCENE_NAME_MAP[rawContent] ||
-        SCENE_NAME_MAP[rec.scene] ||
-        (rawContent.includes("长期合作") ? "日常维护" : rawContent);
+      const displayContent = SCENE_NAME_MAP[rawContent] || rawContent;
 
       return {
         ...rec,
@@ -435,6 +435,10 @@ Page({
           try {
             await api.deleteProjectServiceRecord(id, this.data.projectId);
             wx.showToast({ title: "记录已删除", icon: "success" });
+            if (this.data.serviceRecordId) {
+              wx.navigateBack();
+              return;
+            }
             this.loadDetail();
           } catch (err) {
             wx.showToast({ title: err.message || "删除失败", icon: "none" });
