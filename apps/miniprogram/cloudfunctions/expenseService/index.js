@@ -45,6 +45,11 @@ const RECURRING_STATUS = Object.freeze({
   COMPLETED: 'completed'
 });
 
+const DATA_SCOPE = Object.freeze({
+  REAL: 'REAL',
+  DEMO: 'DEMO'
+});
+
 let collectionsReady = false;
 
 async function ensureCollections() {
@@ -194,6 +199,7 @@ async function createExpense(data, user) {
   await ensureCollections();
 
   const record = {
+    dataScope: DATA_SCOPE.REAL,
     category,
     categoryLabel,
     amount: Number(amount.toFixed(2)),
@@ -316,6 +322,7 @@ async function createRecurringRule(data, user) {
   }
 
   const ruleData = {
+    dataScope: DATA_SCOPE.REAL,
     category,
     categoryLabel,
     amountPerMonth: Number(amountPerMonth.toFixed(2)),
@@ -340,6 +347,7 @@ async function createRecurringRule(data, user) {
   for (const month of months) {
     await db.collection(EXPENSE_COLLECTION).add({
       data: {
+        dataScope: DATA_SCOPE.REAL,
         category,
         categoryLabel,
         amount: Number(amountPerMonth.toFixed(2)),

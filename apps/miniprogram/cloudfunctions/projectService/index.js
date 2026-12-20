@@ -91,22 +91,28 @@ function getBeijingToday(timestamp = Date.now()) {
   return new Date(timestamp + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
+/**
+ * 分页汇总符合条件的公司运营支出金额（按分累加避免浮点误差）
+ * @param {Object} query company_expenses 查询条件
+ * @returns {Promise<number>} 汇总金额（元）
+ */
 async function sumOperatingExpenses(query) {
   const pageSize = 100;
   let skip = 0;
-  let total = 0;
+  let totalCents = 0;
   while (true) {
     const result = await db.collection('company_expenses')
       .where(query)
+      .orderBy('_id', 'asc')
       .skip(skip)
       .limit(pageSize)
       .get();
     const list = result.data || [];
-    total += list.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+    totalCents += list.reduce((sum, item) => sum + moneyToCents(item.amount), 0);
     if (list.length < pageSize) break;
     skip += pageSize;
   }
-  return total;
+  return centsToMoney(totalCents);
 }
 const COST_CATEGORY_DICTIONARY = Object.freeze({
   real_plant: { value: 'real_plant', label: '真植物' },
@@ -3160,21 +3166,30 @@ async function getOverview(params = {}, access) {
     // 公司运营支出没有项目类型归属，只在“全部业务”口径中扣减，避免重复摊入每个业务分类。
     if (projectType === 'all') {
       try {
-      const expStartDate = rangeType === 'all' ? '' : (startDate || bounds.start.toISOString().slice(0, 10));
-      const expEndDate = rangeType === 'all' ? '' : (endDate || bounds.end.toISOString().slice(0, 10));
-      const today = getBeijingToday();
-      const actualEndDate = expEndDate && expEndDate < today ? expEndDate : today;
-      let expQuery = { dataScope: access.dataScope, expenseDate: db.command.lte(actualEndDate) };
-      if (expStartDate && expStartDate <= actualEndDate) {
-        expQuery = { dataScope: access.dataScope, expenseDate: db.command.gte(expStartDate).and(db.command.lte(actualEndDate)) };
-      } else if (expStartDate && expStartDate > actualEndDate) {
-        expQuery = { dataScope: access.dataScope, expenseDate: db.command.lt('0000-01-01') };
-      } else if (expStartDate) {
-        expQuery = { dataScope: access.dataScope, expenseDate: db.command.gte(expStartDate) };
-      }
-      operatingExpense = await sumOperatingExpenses(expQuery);
+        const _ = db.command;
+        const expStartDate = rangeType === 'all' ? '' : (startDate || bounds.start.toISOString().slice(0, 10));
+        const expEndDate = rangeType === 'all' ? '' : (endDate || bounds.end.toISOString().slice(0, 10));
+        const today = getBeijingToday();
+        const actualEndDate = expEndDate && expEndDate < today ? expEndDate : today;
+        // 仅统计截至今天的已发生支出；若筛选区间完全在未来则支出为 0
+        if (!expStartDate || expStartDate <= actualEndDate) {
+          // 真实业务域兼容历史未写入 dataScope 的支出记录，演示域严格隔离防止泄露真实支出
+          const scopeCondition = access.dataScope === DATA_SCOPE.REAL
+            ? _.or([
+              { dataScope: DATA_SCOPE.REAL },
+              { dataScope: _.exists(false) },
+              { dataScope: '' },
+              { dataScope: null }
+            ])
+            : { dataScope: access.dataScope };
+          const dateCondition = expStartDate
+            ? { expenseDate: _.gte(expStartDate).and(_.lte(actualEndDate)) }
+            : { expenseDate: _.lte(actualEndDate) };
+          operatingExpense = await sumOperatingExpenses(_.and([scopeCondition, dateCondition]));
+        }
       } catch (e) {
-        // 集合未创建或查询失败时按 0 处理
+        // 集合未创建或查询失败时记录日志并按 0 处理，避免阻断总览展示
+        console.error('统计公司运营支出失败:', e);
         operatingExpense = 0;
       }
     }

@@ -14,6 +14,7 @@ const db = cloud.database();
 const _ = db.command;
 const EXPENSE_COLLECTION = 'company_expenses';
 const RECURRING_RULE_COLLECTION = 'company_expense_rules';
+const DATA_SCOPE = Object.freeze({ REAL: 'REAL', DEMO: 'DEMO' });
 
 function addMonths(month, offset) {
   const [year, value] = String(month).split('-').map(Number);
@@ -65,6 +66,7 @@ async function extendLongTermExpenseRules(currentMonth, today) {
       if (existingMonths.has(month)) continue;
       await db.collection(EXPENSE_COLLECTION).add({
         data: {
+          dataScope: rule.dataScope || DATA_SCOPE.REAL,
           category: rule.category,
           categoryLabel: rule.categoryLabel || rule.category,
           amount: Number(rule.amountPerMonth || 0),
