@@ -2421,6 +2421,49 @@ async function quickRecord(params, currentUser) {
   }
 }
 
+/**
+ * 按交付日期对项目列表排序：常规项目取交付日期，长期/鲜花绿植项目取最新一条服务记录日期
+ * @param {Array} projects 已补充服务记录日期的项目列表
+ * @param {string} sortOrder 排序方向：'asc'（从早到晚）或 'desc'（从晚到早）
+ * @returns {Array} 排序后的项目列表
+ */
+function sortProjectsByDeliveryDate(projects, sortOrder = 'desc') {
+  const isAsc = sortOrder === 'asc';
+  const items = projects.map((project) => {
+    const rawDate = isRecurringOverviewProject(project)
+      ? project.latestServiceRecordDate
+      : (project.latestServiceDate || project.startDate || project.completionTime || (project.period && project.period[1]));
+    let sortDate = '';
+    if (rawDate) {
+      const raw = rawDate.$date || rawDate;
+      const matched = String(raw).match(/^\d{4}-\d{2}-\d{2}/);
+      if (matched) {
+        sortDate = matched[0];
+      } else {
+        const parsed = new Date(raw);
+        if (!Number.isNaN(parsed.getTime())) sortDate = getBeijingToday(parsed.getTime());
+      }
+    }
+    const rawCreate = project.createTime ? (project.createTime.$date || project.createTime) : 0;
+    const createTs = rawCreate ? new Date(rawCreate).getTime() : 0;
+    return { project, sortDate, createTs: Number.isFinite(createTs) ? createTs : 0 };
+  });
+
+  items.sort((a, b) => {
+    // 无交付日期的项目始终排在有日期的项目之后
+    if (a.sortDate && !b.sortDate) return -1;
+    if (!a.sortDate && b.sortDate) return 1;
+    if (a.sortDate !== b.sortDate) {
+      return isAsc ? a.sortDate.localeCompare(b.sortDate) : b.sortDate.localeCompare(a.sortDate);
+    }
+    // 交付日期相同时按创建时间从新到旧排序，再以 _id 保证跨页顺序稳定
+    if (a.createTs !== b.createTs) return b.createTs - a.createTs;
+    return String(b.project._id || '').localeCompare(String(a.project._id || ''));
+  });
+
+  return items.map(item => item.project);
+}
+
 async function listProjects(params, access) {
   const {
     page,
@@ -2529,10 +2572,44 @@ async function listProjects(params, access) {
 
     const query = db.collection("projects").where(_.and(conditions));
 
+    if (normalizedSortBy === 'deliveryDate') {
+      // 交付日期排序需合并计算长期/鲜花绿植项目的最新服务记录日期，先全量汇总排序后再分页
+      const countResult = await query.count();
+      const total = countResult.total || 0;
+      let list = [];
+      if (total > 0) {
+        const batchSize = 100;
+        const batchCount = Math.ceil(total / batchSize);
+        const batchResults = await Promise.all(
+          Array.from({ length: batchCount }, (_, index) => (
+            query.orderBy('_id', 'asc').skip(index * batchSize).limit(batchSize).get()
+          ))
+        );
+        const allProjects = batchResults.reduce((acc, item) => acc.concat(item.data || []), []);
+        const projectsWithDates = await addServiceRecordDates(allProjects, access.dataScope);
+        const sortedProjects = sortProjectsByDeliveryDate(projectsWithDates, normalizedSortOrder || 'desc');
+        const pageProjects = usePagination
+          ? sortedProjects.slice((currentPage - 1) * currentPageSize, currentPage * currentPageSize)
+          : sortedProjects;
+        list = pageProjects.map(enrichProjectFinancials);
+      }
+      if (!usePagination) return { code: 0, message: '查询成功', data: list };
+      return {
+        code: 0,
+        message: '查询成功',
+        data: {
+          list,
+          total,
+          page: currentPage,
+          pageSize: currentPageSize,
+          hasMore: currentPage * currentPageSize < total
+        }
+      };
+    }
+
     const countResult = usePagination ? await query.count() : null;
-    // 所有项目均会保存 startDate；它就是列表所展示的交付日期基础字段。
-    // 未选择排序时保留原有的创建时间倒序，确保既有列表顺序不变。
-    const orderField = normalizedSortBy === "deliveryDate" ? "startDate" : (normalizedSortBy || "createTime");
+    // 未选择排序时保留原有的创建时间倒序，确保既有其他入口列表顺序不变。
+    const orderField = normalizedSortBy || "createTime";
     const orderDirection = normalizedSortBy ? (normalizedSortOrder || "desc") : "desc";
     let orderedQuery = query.orderBy(orderField, orderDirection);
     if (usePagination) {

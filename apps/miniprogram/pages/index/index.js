@@ -1,3 +1,6 @@
+/**
+ * 小程序首页：项目列表展示、类型/年份/状态筛选、排序、搜索及快捷记账入口
+ */
 const api = require("../../utils/api");
 const {
   FLOATING_NOTIFICATION_MODE,
@@ -25,8 +28,9 @@ const STATUS_LABELS = {
   negotiating: "洽谈中", constructing: "施工中", completed: "已交付",
   settling: "结算中", closed: "已结清", archived: "已归档", in_cooperation: "合作中", terminated: "已终止",
 };
+// 首页排序选项：默认按交付日期从晚到早（长期/鲜花绿植项目按最新一条服务记录日期）
 const SORT_OPTIONS = [
-  { label: "默认排序", value: "" },
+  { label: '默认排序', value: '', sortBy: 'deliveryDate', sortOrder: 'desc' },
   { label: "金额从低到高", value: "amount_asc", sortBy: "amount", sortOrder: "asc" },
   { label: "金额从高到低", value: "amount_desc", sortBy: "amount", sortOrder: "desc" },
   { label: "利润从低到高", value: "profitAmount_asc", sortBy: "profitAmount", sortOrder: "asc" },
