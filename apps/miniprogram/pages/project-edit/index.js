@@ -1,3 +1,4 @@
+// 项目编辑页，保存项目资料、收支和附件。
 const api = require("../../utils/api");
 const { getPdfDisplayName, openPdfFile } = require("../../utils/file-preview");
 const { buildVoucherCloudPath } = require("../../utils/voucher-path");
@@ -1118,6 +1119,7 @@ Page({
         wx.navigateBack({ fail: () => wx.reLaunch({ url: `/pages/project-detail/index?id=${this.data.projectId}` }) });
       }, 600);
     } catch (error) {
+      if (api.showDuplicateOrder(error)) return;
       wx.showToast({ title: error.message || "保存失败", icon: "none" });
     } finally {
       this.setData({ saving: false });

@@ -1,3 +1,4 @@
+// 项目创建第一步，填写项目和客户信息并处理长期项目创建。
 const api = require("../../utils/api");
 
 const DRAFT_KEY = "projectCreateDraft";
@@ -534,6 +535,7 @@ Page({
         }
       }, 500);
     } catch (err) {
+      if (api.showDuplicateOrder(err)) return;
       wx.showToast({ title: err.message || "创建失败", icon: "none" });
     } finally {
       wx.hideLoading();

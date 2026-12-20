@@ -1,3 +1,4 @@
+// 项目创建第二步，维护订单草稿并支持直接提交长期项目。
 const api = require("../../utils/api");
 const DRAFT_KEY = "projectCreateDraft";
 
@@ -258,6 +259,7 @@ Page({
         }
       }, 500);
     } catch (err) {
+      if (api.showDuplicateOrder(err)) return;
       wx.showToast({ title: err.message || "创建失败", icon: "none" });
     } finally {
       this.setData({ submitting: false });

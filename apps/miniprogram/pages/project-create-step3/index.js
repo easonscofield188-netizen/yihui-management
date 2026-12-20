@@ -1,3 +1,4 @@
+// 项目创建第三步，录入成本并处理长期项目提交。
 const api = require("../../utils/api");
 const { isSettled } = require("../../utils/dictionary");
 
@@ -293,6 +294,7 @@ Page({
         }
       }, 500);
     } catch (err) {
+      if (api.showDuplicateOrder(err)) return;
       wx.showToast({ title: err.message || "创建失败", icon: "none" });
     } finally {
       this.setData({ submitting: false });

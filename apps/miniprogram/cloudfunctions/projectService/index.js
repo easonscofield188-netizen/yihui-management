@@ -21,6 +21,8 @@ const SESSION_COLLECTION = 'auth_sessions';
 const PROJECT_CHANGE_EVENT_COLLECTION = 'project_change_events';
 const NOTIFICATION_COLLECTION = 'notifications';
 const SERVICE_RECORDS_COLLECTION = 'project_service_records';
+const ORDER_LOCK_COLLECTION = 'order_write_locks';
+const ORDER_LOCK_TTL_MS = 120000;
 const MINI_PROGRAM_STATES = new Set(['developer', 'trial', 'formal']);
 async function getWechatSubscribeTemplateId() {
   try {
@@ -643,12 +645,12 @@ async function recalculateLongTermProjectFinancials(projectId) {
   return { ...projectDoc, ...updateData };
 }
 
-async function fetchAllRecords(where, fields) {
+async function fetchAllRecords(where, fields, collectionName = SERVICE_RECORDS_COLLECTION) {
   const result = [];
   let skip = 0;
   const pageSize = 100;
   while (true) {
-    const collection = db.collection(SERVICE_RECORDS_COLLECTION).where(where);
+    const collection = db.collection(collectionName).where(where);
     const query = fields ? collection.field(fields).orderBy('_id', 'asc') : collection;
     const page = await query.skip(skip).limit(pageSize).get();
     const list = page.data || [];
@@ -740,6 +742,98 @@ function getServiceDateError(value) {
   return value > getBeijingToday() ? '服务日期不能晚于今天' : '';
 }
 
+// 常规项目和服务流水共用查重规则。只读取同一天的候选项，兼容历史交付日期和分项成本。
+async function findDuplicateOrder({ date, amountCents, costCents, dataScope, excludeProjectId, excludeRecordId }) {
+  const _ = db.command;
+  const start = new Date(date + 'T00:00:00+08:00');
+  const end = new Date(start.getTime() + 86400000);
+  // 北京时间凌晨的旧 ISO 时间戳可能以 UTC 前一天开头，最终按北京时间复核。
+  const utcDay = start.toISOString().slice(0, 10);
+  const day = db.RegExp({ regexp: `^(${date}($|T| )|${utcDay}T)` });
+  const dateRange = _.gte(start).and(_.lt(end));
+  const projectWhere = _.and([
+    { dataScope },
+    _.or([{ startDate: day }, { startDate: dateRange }, { completionTime: day }, { completionTime: dateRange }])
+  ]);
+  const [projects, records] = await Promise.all([
+    fetchAllRecords(projectWhere, {
+      name: true, type: true, isHistorical: true, startDate: true, completionTime: true,
+      amount: true, totalAmount: true, payableAmount: true, costAmount: true, costs: true, subProjects: true
+    }, 'projects'),
+    fetchAllRecords({ dataScope, serviceDate: date }, {
+      projectId: true, receivableAmount: true, costAmount: true, costs: true
+    })
+  ]);
+  const project = projects.find(item => item._id !== excludeProjectId && !isRecurringOverviewProject(item)
+    && getOverviewProjectDate(item)?.toISOString().slice(0, 10) === date
+    && moneyToCents(getOverviewProjectAmount(item)) === amountCents
+    && moneyToCents(item.payableAmount ?? item.costAmount ?? getOverviewProjectCost(item)) === costCents);
+  if (project) return { projectId: project._id, name: project.name };
+
+  for (const record of records) {
+    if (!record.projectId || record._id === excludeRecordId || moneyToCents(record.receivableAmount) !== amountCents) continue;
+    const total = record.costAmount == null
+      ? (record.costs || []).reduce((sum, cost) => sum + moneyToCents(cost.amount), 0)
+      : moneyToCents(record.costAmount);
+    if (total !== costCents) continue;
+    const parent = await getScopedProject(record.projectId, { dataScope });
+    if (isRecurringOverviewProject(parent)) {
+      return { projectId: parent._id, recordId: record._id, name: parent.name };
+    }
+  }
+  return null;
+}
+
+// 利用文档 ID 的唯一性串行处理相同三要素的并发提交。超时中断的锁可由下次提交回收。
+async function saveUniqueOrder(order, write) {
+  const { dataScope, date, amountCents, costCents } = order;
+  const key = [dataScope, date, amountCents, costCents].join('|');
+  const _id = crypto.createHash('sha256').update(key).digest('hex').slice(0, 32);
+  const owner = crypto.randomBytes(16).toString('hex');
+  const locks = db.collection(ORDER_LOCK_COLLECTION);
+  const lock = { _id, owner, expiresAt: Date.now() + ORDER_LOCK_TTL_MS };
+  let acquired = false;
+  try {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      try {
+        await locks.add({ data: lock });
+        acquired = true;
+        break;
+      } catch (error) {
+        const message = String(error.errMsg || error.message || '');
+        if (!attempt && (error.errCode === -502005 || /-502005|collection.*not exist|集合不存在/i.test(message))) {
+          try {
+            await db.createCollection(ORDER_LOCK_COLLECTION);
+          } catch (createError) {
+            if (!/exist|已存在/i.test(createError.message)) throw createError;
+          }
+          continue;
+        }
+        if (!/E11000|duplicate key/i.test(message)) throw error;
+        await locks.where({ _id, expiresAt: db.command.lte(Date.now()) }).remove();
+        await new Promise(resolve => setTimeout(resolve, 150 * (attempt + 1)));
+      }
+    }
+    const duplicate = await findDuplicateOrder(order);
+    if (duplicate) {
+      return {
+        code: 409, message: '已创建过交付日期、订单金额和成本支出相同的单子',
+        duplicateOrder: { ...duplicate, date, amount: centsToMoney(amountCents), cost: centsToMoney(costCents) }
+      };
+    }
+    if (!acquired) return { code: 409, message: '相同单据正在保存，请稍后再试' };
+    return await write();
+  } finally {
+    if (acquired) {
+      try {
+        await locks.where({ _id, owner }).remove();
+      } catch (error) {
+        console.error('释放单据写入锁失败', error);
+      }
+    }
+  }
+}
+
 async function addServiceRecord(params, currentUser, access) {
   const { projectId, serviceDate, content, costs = [], receivableAmount = 0, receivedAmount = 0, isSettled = false } = params || {};
   const dateError = getServiceDateError(serviceDate);
@@ -796,7 +890,11 @@ async function addServiceRecord(params, currentUser, access) {
     createdByName: currentUser.nickname || currentUser.username || '管理员'
   };
   
-  const addRes = await db.collection(SERVICE_RECORDS_COLLECTION).add({ data: recordDoc });
+  const addRes = await saveUniqueOrder({
+    dataScope: recordDoc.dataScope, date: serviceDate,
+    amountCents: amounts.receivableCents, costCents: recordCostCents
+  }, () => db.collection(SERVICE_RECORDS_COLLECTION).add({ data: recordDoc }));
+  if (addRes.code === 409) return addRes;
   const updatedProject = await recalculateLongTermProjectFinancials(projectId);
   
   return {
@@ -1007,7 +1105,10 @@ async function updateServiceRecord(params, access) {
   let amounts;
   try { amounts = validateRecordAmounts(receivableAmount, receivedAmount, isSettled); } catch (error) { return { code: 400, message: error.message }; }
   
-  await db.collection(SERVICE_RECORDS_COLLECTION).doc(recordId).update({
+  const saved = await saveUniqueOrder({
+    dataScope: access.dataScope, date: serviceDate, excludeRecordId: recordId,
+    amountCents: amounts.receivableCents, costCents: recordCostCents
+  }, () => db.collection(SERVICE_RECORDS_COLLECTION).doc(recordId).update({
     data: {
       serviceDate,
       content: String(content).trim(),
@@ -1022,7 +1123,8 @@ async function updateServiceRecord(params, access) {
       isSettled: amounts.unreceivedCents === 0,
       updatedAt: db.serverDate()
     }
-  });
+  }));
+  if (saved.code === 409) return saved;
   
   const updatedProject = await recalculateLongTermProjectFinancials(projectId);
   return { code: 0, message: '服务记录更新成功', data: { project: updatedProject } };
@@ -1940,6 +2042,28 @@ async function updateProject(params) {
       }));
     }
 
+    // 移除所有 undefined 的字段，防止数据库更新失败
+    Object.keys(updateDataFinal).forEach(key => {
+      if (updateDataFinal[key] === undefined) {
+        delete updateDataFinal[key];
+      }
+    });
+
+    const write = () => db.collection('projects').doc(id).update({ data: updateDataFinal });
+    const nextProject = { ...oldProject, ...updateDataFinal };
+    const date = getOverviewProjectDate(nextProject)?.toISOString().slice(0, 10);
+    // 单独更新凭证和完工图不触发查重。查重成功并保存后再清理文件。
+    const editsOrder = [startDate, completionTime, amount, costs, subProjects].some(value => value !== undefined);
+    if (editsOrder && date && !isRecurringOverviewProject(nextProject)) {
+      const saved = await saveUniqueOrder({
+        date, dataScope: oldProject.dataScope || DATA_SCOPE.REAL, excludeProjectId: id,
+        amountCents: moneyToCents(finalAmount), costCents: moneyToCents(financials.payableAmount)
+      }, write);
+      if (saved.code === 409) return saved;
+    } else {
+      await write();
+    }
+
     // 联动删除逻辑：如果从“是”改为“否”，清理云端文件
     if (normalizeYesNo(oldProject.isHasContract) === YES_NO.YES && normalizeYesNo(isHasContract) === YES_NO.NO) {
       console.log(`项目 ${id} 合同状态由 是 改为 否，触发清理逻辑...`);
@@ -1964,22 +2088,11 @@ async function updateProject(params) {
       }
     }
 
-    // 移除所有 undefined 的字段，防止数据库更新失败
-    Object.keys(updateDataFinal).forEach(key => {
-      if (updateDataFinal[key] === undefined) {
-        delete updateDataFinal[key];
-      }
-    });
-
-    await db.collection('projects').doc(id).update({
-      data: updateDataFinal
-    });
-
     await recordProjectChangeEvent({
       eventType: PROJECT_EVENT_TYPE.UPDATED,
       projectId: id,
       beforeProject: oldProject,
-      afterProject: { ...oldProject, ...updateDataFinal },
+      afterProject: nextProject,
       actor: params.currentUser,
       source: normalizeCreationChannel(params.requestSource),
       miniProgramState: params._miniProgramState
@@ -2212,35 +2325,55 @@ async function createProject(params) {
       }, now));
     }
 
-    const res = await db.collection('projects').add({
-      data
-    });
+    const costCents = type === 'long_term'
+      ? costsData.reduce((sum, item) => sum + moneyToCents(item.amount), 0)
+      : moneyToCents(financials.payableAmount);
+    const deliveryDate = getOverviewProjectDate(data);
+    if (!deliveryDate) return { code: 400, message: '交付日期无效' };
+    const res = await saveUniqueOrder({
+      date: deliveryDate.toISOString().slice(0, 10),
+      dataScope: DATA_SCOPE.REAL, amountCents: moneyToCents(amount), costCents
+    }, async () => {
+      const created = await db.collection('projects').add({
+        data
+      });
 
-    if (type === 'long_term') {
-      // 长期合作项目：自动将首次录入的项目单子生成为第 1 条履约服务记录
-      const numReceivable = parseFloat(amount) || 0;
-      const numReceived = received;
-      const recordCostAmount = costsData.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
-      const firstRecord = {
-        projectId: res._id,
-        dataScope: DATA_SCOPE.REAL,
-        serviceDate: data.startDate,
-        scene: params.scene || 'daily_maintenance',
-        content: params.sceneLabel || (params.scene === 'daily_maintenance' ? '日常维护' : params.scene) || '日常维护',
-        costs: costsData,
-        costAmount: recordCostAmount,
-        receivableAmount: numReceivable,
-        receivedAmount: numReceived,
-        unreceivedAmount: Math.max(0, numReceivable - numReceived),
-        isSettled: numReceivable > 0 && numReceived >= numReceivable,
-        createdAt: db.serverDate(),
-        createdTimestamp: Date.now(),
-        createdBy: (currentUser && (currentUser.id || currentUser.userId)) || '',
-        createdByName: (currentUser && (currentUser.nickname || currentUser.username)) || '管理员'
-      };
-      await db.collection(SERVICE_RECORDS_COLLECTION).add({ data: firstRecord });
-      await recalculateLongTermProjectFinancials(res._id);
-    }
+      if (type === 'long_term') {
+        // 长期合作项目：自动将首次录入的项目单子生成为第 1 条履约服务记录
+        const numReceivable = parseFloat(amount) || 0;
+        const numReceived = received;
+        const recordCostAmount = centsToMoney(costCents);
+        const firstRecord = {
+          projectId: created._id,
+          dataScope: DATA_SCOPE.REAL,
+          serviceDate: data.startDate,
+          scene: params.scene || 'daily_maintenance',
+          content: params.sceneLabel || (params.scene === 'daily_maintenance' ? '日常维护' : params.scene) || '日常维护',
+          costs: costsData,
+          costAmount: recordCostAmount,
+          receivableAmount: numReceivable,
+          receivedAmount: numReceived,
+          unreceivedAmount: Math.max(0, numReceivable - numReceived),
+          isSettled: numReceivable > 0 && numReceived >= numReceivable,
+          createdAt: db.serverDate(),
+          createdTimestamp: Date.now(),
+          createdBy: (currentUser && (currentUser.id || currentUser.userId)) || '',
+          createdByName: (currentUser && (currentUser.nickname || currentUser.username)) || '管理员'
+        };
+        try {
+          await db.collection(SERVICE_RECORDS_COLLECTION).add({ data: firstRecord });
+        } catch (error) {
+          // 写入响应丢失时先核对流水，只回收确认没有首单的本次新建项目。
+          const check = await db.collection(SERVICE_RECORDS_COLLECTION).where({ projectId: created._id }).count();
+          if (!check.total) await db.collection('projects').doc(created._id).remove();
+          throw error;
+        }
+        await recalculateLongTermProjectFinancials(created._id);
+      }
+
+      return created;
+    });
+    if (res.code === 409) return res;
 
     if (params.clientId) {
       const latestClient = (await db.collection('clients').doc(params.clientId).get()).data;
@@ -2344,7 +2477,21 @@ async function quickRecord(params, currentUser) {
   }
 
   try {
-    const transactionResult = await db.runTransaction(async transaction => {
+    // 快捷新增成本同样会改变订单成本合计，沿用项目编辑的查重规则。
+    let order;
+    if (recordType === 'cost') {
+      const current = await getScopedProject(projectId, buildAccessContext(currentUser));
+      if (!current) return { code: 404, message: '项目不存在' };
+      const date = getOverviewProjectDate(current)?.toISOString().slice(0, 10);
+      if (date && !isRecurringOverviewProject(current) && !current.mobileRequestIds?.includes(requestId)) {
+        const financials = calculateFinancials(current.amount, current.receivedAmount, current.costs, current.subProjects);
+        order = {
+          date, dataScope: current.dataScope, excludeProjectId: projectId,
+          amountCents: moneyToCents(current.amount), costCents: moneyToCents(financials.payableAmount) + amountCents
+        };
+      }
+    }
+    const write = () => db.runTransaction(async transaction => {
       const projectRef = transaction.collection('projects').doc(projectId);
       const projectResult = await projectRef.get();
       const project = projectResult.data;
@@ -2407,6 +2554,11 @@ async function quickRecord(params, currentUser) {
         }));
       }
 
+      if (order && (order.costCents !== moneyToCents(updateData.payableAmount)
+        || order.amountCents !== moneyToCents(project.amount)
+        || order.date !== getOverviewProjectDate(project)?.toISOString().slice(0, 10))) {
+        return { code: 409, message: '项目金额或日期已变化，请刷新后重试' };
+      }
       await projectRef.update({ data: updateData });
       return {
         duplicated: false,
@@ -2415,6 +2567,8 @@ async function quickRecord(params, currentUser) {
       };
     });
 
+    const transactionResult = order ? await saveUniqueOrder(order, write) : await write();
+    if (transactionResult.code === 409) return transactionResult;
     if (!transactionResult.duplicated) {
       await recordProjectChangeEvent({
         eventType: PROJECT_EVENT_TYPE.UPDATED,

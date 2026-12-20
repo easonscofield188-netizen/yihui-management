@@ -1,3 +1,4 @@
+// 小程序接口调用、登录会话与通用业务错误处理。
 const TOKEN_KEY = "authToken";
 const USER_KEY = "userInfo";
 const USER_CACHE_AT_KEY = "userInfoCachedAt";
@@ -321,6 +322,29 @@ function deleteClient(id) {
   return callFunction("clientsService", "deleteClient", { id });
 }
 
+// 只处理后端明确返回的重复单据，保留当前表单，便于查看后返回修改。
+function showDuplicateOrder(error) {
+  const order = error?.response?.duplicateOrder;
+  if (error?.code !== 409 || !order?.projectId) return false;
+  const recordQuery = order.recordId ? `&recordId=${encodeURIComponent(order.recordId)}` : '';
+  const url = `/pages/project-detail/index?id=${encodeURIComponent(order.projectId)}${recordQuery}`;
+  wx.showModal({
+    title: '该单据已创建',
+    content: `已有相同交付日期、订单金额和成本支出的单据。\n${order.name || '已有项目'} · ${order.date}\n订单金额 ¥${Number(order.amount).toFixed(2)}\n成本支出 ¥${Number(order.cost).toFixed(2)}`,
+    confirmText: '查看详情',
+    cancelText: '继续修改',
+    success(result) {
+      if (result.confirm) {
+        wx.navigateTo({
+          url,
+          fail: () => wx.showToast({ title: '无法打开单据详情', icon: 'none' }),
+        });
+      }
+    },
+  });
+  return true;
+}
+
 function createProject(data) {
   return callFunction("projectService", "create", data);
 }
@@ -619,6 +643,7 @@ module.exports = {
   checkDuplicateExpense,
   createRecurringExpenseRule,
   createProject,
+  showDuplicateOrder,
   createProjectCase,
   createProjectQuotation,
   createProjectQuotationVersion,

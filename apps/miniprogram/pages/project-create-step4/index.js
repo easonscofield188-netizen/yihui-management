@@ -1,3 +1,4 @@
+// 项目提交页，保存订单并管理完工图与凭证上传。
 const api = require("../../utils/api");
 const { getPdfDisplayName, openPdfFile } = require("../../utils/file-preview");
 const { buildVoucherCloudPath } = require("../../utils/voucher-path");
@@ -745,7 +746,7 @@ Page({
     const deliveryDate = String(draft.startDate).slice(0, 10);
     const needUpload = this.data.invoiceEnabled && this.data.files.some((file) => !file.isExisting && file.uploadStatus !== "success");
     wx.showLoading({ title: isEditMode ? "正在保存修改" : "正在创建项目", mask: true });
-    let projectId = this.data.createdProjectId || (isEditMode ? draft._projectId : "");
+    let projectId = this.data.createdProjectId || '';
     let projectSaved = Boolean(projectId);
     try {
       const commonData = {
@@ -856,6 +857,7 @@ Page({
       setTimeout(() => this.goToResultPage(projectId, isEditMode), 900);
     } catch (error) {
       wx.hideLoading();
+      if (api.showDuplicateOrder(error)) return;
       if (projectSaved && projectId) {
         this.setData({ createdProjectId: projectId });
         wx.setStorageSync(DRAFT_KEY, {

@@ -1,3 +1,4 @@
+// 长期项目与鲜花绿植账本的服务记录新增、编辑弹窗。
 const api = require('../../utils/api');
 const MAX_VOUCHER_COUNT = 80;
 
@@ -625,6 +626,7 @@ Component({
     },
 
     async submitRecord() {
+      if (this.data.submitting) return;
       const { projectId, serviceDate, content, costs, receivableAmount, receivedAmount, isSettled, isEdit, record } = this.data;
       if (!projectId) {
         wx.showToast({ title: '缺少项目信息', icon: 'none' });
@@ -697,6 +699,7 @@ Component({
         this.setData({ visible: false });
         this.triggerEvent('success', { record: res.data, project: res.data?.project });
       } catch (err) {
+        if (api.showDuplicateOrder(err)) return;
         wx.showToast({ title: err.message || '保存失败', icon: 'none' });
       } finally {
         this.setData({ submitting: false });

@@ -264,3 +264,18 @@
   bindcancel="closeDatePicker"
   bindclose="closeDatePicker"
 />
+
+<!-- 计算规则说明弹窗：从“不含房租、水电...”起到末尾使用红色字体突出提示 -->
+<t-popup visible="{{explainDialogVisible}}" placement="center" close-on-overlay-click bindvisible-change="onExplainDialogVisibleChange">
+  <view class="explain-dialog" catchtap="stopPropagation">
+    <view class="explain-dialog-title">{{explainDialogTitle}}</view>
+    <view class="explain-dialog-body">
+      <view class="explain-line" wx:for="{{explainNormalLines}}" wx:key="*this">{{item}}</view>
+      <view class="explain-line">
+        <text wx:if="{{explainInlinePrefix}}">{{explainInlinePrefix}}</text>
+        <text class="explain-highlight">{{explainHighlightText}}</text>
+      </view>
+    </view>
+    <view class="explain-dialog-footer" bindtap="closeExplainDialog">我知道了</view>
+  </view>
+</t-popup>

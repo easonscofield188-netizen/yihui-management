@@ -259,3 +259,12 @@
 | 14 | `password_reset_codes` | 忘记密码邮箱验证码校验表 | `email`, `verifyToken` |
 | 15 | `company_expenses` | 公司运营支出记录表（含分摊与一次性） | `expenseMonth`, `category`, `expenseDate` |
 | 16 | `company_expense_rules` | 固定支出自动分摊规则表 | `status`, `startMonth`, `endMonth` |
+| 17 | `order_write_locks` | 单据保存时临时占用相同的交付日期、订单金额和成本合计，防止并发重复提交 | 内置 `_id` 唯一索引 |
+
+### 单据写入锁（`order_write_locks`）
+
+由 `projectService` 云函数按需创建和维护。常规项目、长期项目首单和服务流水（含鲜花绿植）在同一数据范围内共用查重规则。金额统一按分比较，服务流水的交付日期取服务日期。编辑时排除当前单据。
+
+- `_id` (string) 为数据范围、日期、订单金额和成本合计的 SHA-256 摘要前 32 位十六进制字符。
+- `owner` (string) 为本次请求随机生成的持有者标识，用于安全释放。
+- `expiresAt` (number) 为毫秒时间戳。写入结束后立即释放，异常中断时后续相同请求可在 120 秒后回收。

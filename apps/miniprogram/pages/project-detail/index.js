@@ -1,3 +1,4 @@
+// 项目详情页，展示财务与服务流水并处理快捷记账。
 const api = require("../../utils/api");
 const { getPdfDisplayName, openPdfFile } = require("../../utils/file-preview");
 const { buildVoucherCloudPath } = require("../../utils/voucher-path");
@@ -655,6 +656,7 @@ Page({
       this.setData({ formMode: "", requestId: "", keyboardHeight: 0 });
       await this.loadDetail();
     } catch (error) {
+      if (api.showDuplicateOrder(error)) return;
       wx.showToast({ title: error.message || "提交失败", icon: "none" });
     } finally {
       this.setData({ submitting: false });

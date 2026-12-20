@@ -926,3 +926,50 @@ page {
   color: #ffffff;
 }
 
+/* 计算规则说明弹窗 */
+.explain-dialog {
+  width: 600rpx;
+  overflow: hidden;
+  border-radius: 24rpx;
+  background: #ffffff;
+  box-shadow: 0 20rpx 48rpx rgba(18, 28, 44, .18);
+}
+
+.explain-dialog-title {
+  padding: 40rpx 36rpx 20rpx;
+  color: #121c2c;
+  font-size: 32rpx;
+  font-weight: 700;
+  text-align: center;
+}
+
+.explain-dialog-body {
+  padding: 0 36rpx 36rpx;
+  color: #5b6472;
+  font-size: 27rpx;
+  line-height: 1.65;
+}
+
+.explain-line + .explain-line {
+  margin-top: 16rpx;
+}
+
+.explain-highlight {
+  color: #dc2626;
+  font-weight: 500;
+}
+
+.explain-dialog-footer {
+  height: 96rpx;
+  border-top: 2rpx solid #eef2f6;
+  color: #2E9F8B;
+  font-size: 30rpx;
+  font-weight: 700;
+  line-height: 96rpx;
+  text-align: center;
+}
+
+.explain-dialog-footer:active {
+  background: #f5f9f8;
+}
+
