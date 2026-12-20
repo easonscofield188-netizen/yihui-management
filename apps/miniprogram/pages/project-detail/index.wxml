@@ -1,3 +1,4 @@
+<!-- 项目详情页：展示常规项目、长期合作及鲜花绿植账本的财务明细与服务履约流水 -->
 <view class="detail-nav" style="height: {{navHeight}}px; padding-top: {{statusBarHeight}}px;">
   <view class="nav-back" bindtap="goBack">
     <t-icon name="chevron-left" size="48rpx" color="#002045" />
@@ -99,7 +100,7 @@
     <view class="longterm-action-bar" wx:if="{{canWrite}}">
       <view class="add-service-btn" bindtap="openAddServiceRecord">
         <t-icon name="add-circle" size="38rpx" color="#ffffff" />
-        <text>{{project.type === 'flower_plant' ? '新增业务记录/记账' : '新增服务履约与记账'}}</text>
+        <text>{{project.type === 'flower_plant' ? '点击添加一条新的服务内容 / 收支' : '新增服务履约与记账'}}</text>
       </view>
     </view>
 
@@ -201,7 +202,7 @@
       <view class="empty-timeline" wx:else>
         <t-icon name="time" size="64rpx" color="#a0aec0" />
         <view class="empty-text">{{servicePeriod ? '该期间暂无记录' : (project.type === 'flower_plant' ? '暂无业务记录' : '暂无服务履约记录')}}</view>
-        <view class="empty-sub" wx:if="{{!servicePeriod}}">{{project.type === 'flower_plant' ? '点击上方“新增业务记录/记账”开始记录鲜花绿植业务与收支' : '点击上方“+新增服务履约与记账”开始记录日常养护与收支'}}</view>
+        <view class="empty-sub" wx:if="{{!servicePeriod}}">{{project.type === 'flower_plant' ? '点击上方“点击添加一条新的服务内容 / 收支”开始记录鲜花绿植业务与收支' : '点击上方“+新增服务履约与记账”开始记录日常养护与收支'}}</view>
       </view>
     </view>
   </block>

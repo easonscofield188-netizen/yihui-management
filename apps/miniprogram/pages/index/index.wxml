@@ -1,3 +1,4 @@
+<!-- 小程序首页：项目列表展示、类型/年份/状态筛选、排序及快捷记账入口 -->
 <page-meta page-style="{{yearPickerVisible || sortPickerVisible ? 'overflow: hidden;' : ''}}" />
 <view class="projects-page">
   <!-- 顶部主导航与大分类 Tab -->
@@ -174,7 +175,7 @@
         <view class="longterm-card-footer" wx:if="{{item.isLongTerm && !selectionMode}}">
           <view class="quick-record-pill-btn" data-id="{{item._id}}" data-name="{{item.name}}" data-type="{{item.type}}" catchtap="openServiceRecordModal">
             <t-icon name="add-circle" size="30rpx" color="#002045" />
-            <text>{{item.type === 'flower_plant' ? '新增业务记录 / 记账' : '点击添加一条新的服务内容 / 收支'}}</text>
+            <text>点击添加一条新的服务内容 / 收支</text>
           </view>
         </view>
       </view>

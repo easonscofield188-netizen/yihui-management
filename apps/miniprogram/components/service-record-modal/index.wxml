@@ -1,3 +1,4 @@
+<!-- 服务履约与收支记账弹窗组件：用于长期合作及鲜花绿植账本的新增与编辑记录 -->
 <t-popup
   visible="{{visible}}"
   placement="bottom"
@@ -11,7 +12,7 @@
     <view class="dialog-header">
       <view class="dialog-title-wrap">
         <view class="dialog-badge">{{projectType === 'flower_plant' ? '鲜花绿植' : '长期合作'}}</view>
-        <text class="dialog-title">{{isEdit ? (projectType === 'flower_plant' ? '编辑业务记录' : '编辑服务记录') : (projectType === 'flower_plant' ? '新增业务记录/记账' : '新增服务履约与记账')}}</text>
+        <text class="dialog-title">{{isEdit ? (projectType === 'flower_plant' ? '编辑业务记录' : '编辑服务记录') : (projectType === 'flower_plant' ? '点击添加一条新的服务内容/收支' : '新增服务履约与记账')}}</text>
       </view>
       <view class="close-btn" bindtap="closeModal">
         <t-icon name="close" size="40rpx" color="#43474e" />
