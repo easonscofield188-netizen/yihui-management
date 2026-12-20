@@ -279,104 +279,103 @@
   overlay-props="{{ { zIndex: 11800 } }}"
   bindvisible-change="onClientPickerVisibleChange"
 >
-  <view class="client-picker-dialog">
+  <view wx:if="{{visible && clientPickerVisible}}" class="client-picker-dialog">
     <view class="dialog-header">
       <view class="dialog-title-wrap">
         <t-icon name="user" size="36rpx" color="#2A9A87" />
-        <text class="dialog-title">选择关联客户</text>
+        <text class="dialog-title">{{createClientVisible ? '快捷新建客户' : '选择关联客户'}}</text>
       </view>
-      <view class="close-btn" bindtap="closeClientPicker">
+      <view class="close-btn" catchtap="closeClientPicker">
         <t-icon name="close" size="40rpx" color="#43474e" />
       </view>
     </view>
-    
-    <view class="client-search-bar">
-      <t-search
-        value="{{clientSearchKeyword}}"
-        placeholder="搜索客户姓名/公司/手机号"
-        bindchange="onClientSearchChange"
-        bindclear="onClientSearchClear"
-      />
-    </view>
 
-    <view class="client-loading-state" wx:if="{{loadingClients}}">
-      <t-loading size="44rpx" theme="circular" />
-      <text>正在加载客户列表…</text>
-      <text class="client-loading-tip">请稍候，加载完成后可搜索或选择客户</text>
-    </view>
-
-    <scroll-view class="client-list-scroll" wx:else scroll-y show-scrollbar="{{false}}">
-      <view class="empty-client-tip" wx:if="{{!filteredClientList.length}}">
-        <text>未找到匹配客户</text>
-      </view>
-      <view
-        class="client-item-card {{selectedClientId === (item._id || item.id) ? 'selected' : ''}}"
-        wx:for="{{filteredClientList}}"
-        wx:key="_id"
-        data-id="{{item._id || item.id}}"
-        data-name="{{item.name}}"
-        data-phone="{{item.phone || ''}}"
-        data-company="{{item.companyName || item.company || ''}}"
-        bindtap="selectClientItem"
-      >
-        <view class="client-item-main">
-          <view class="client-item-name">{{item.name}}</view>
-          <view class="client-item-sub" wx:if="{{item.companyName || item.company || item.phone}}">
-            <text wx:if="{{item.companyName || item.company}}">{{item.companyName || item.company}}</text>
-            <text wx:if="{{item.phone}}"> · {{item.phone}}</text>
-          </view>
+    <!-- 在客户面板内切换列表和表单，避免多层弹窗遮挡。 -->
+    <block wx:if="{{createClientVisible}}">
+      <scroll-view class="quick-client-form" scroll-y>
+        <view class="quick-field">
+          <view class="section-label required">客户姓名</view>
+          <t-input
+            t-class="quick-client-input"
+            borderless
+            value="{{newClientName}}"
+            placeholder="请输入客户姓名"
+            bindchange="onNewClientNameChange"
+          />
         </view>
-        <t-icon wx:if="{{selectedClientId === (item._id || item.id)}}" name="check" size="36rpx" color="#2A9A87" />
+        <view class="quick-field">
+          <view class="section-label">联系电话</view>
+          <t-input
+            t-class="quick-client-input"
+            borderless
+            value="{{newClientPhone}}"
+            placeholder="请输入手机号"
+            bindchange="onNewClientPhoneChange"
+          />
+        </view>
+        <view class="quick-field">
+          <view class="section-label">公司名称</view>
+          <t-input
+            t-class="quick-client-input"
+            borderless
+            value="{{newClientCompany}}"
+            placeholder="请输入公司/单位名称"
+            bindchange="onNewClientCompanyChange"
+          />
+        </view>
+      </scroll-view>
+      <view class="client-picker-footer quick-client-actions">
+        <button class="client-action" disabled="{{creatingClient}}" catchtap="closeCreateClientModal">取消</button>
+        <button class="client-action quick-client-confirm" disabled="{{creatingClient}}" catchtap="submitQuickClient">保存并选中</button>
       </view>
-    </scroll-view>
+    </block>
+    <block wx:else>
+      <view class="client-search-bar">
+        <t-search
+          value="{{clientSearchKeyword}}"
+          placeholder="搜索客户姓名/公司/手机号"
+          bindchange="onClientSearchChange"
+          bindclear="onClientSearchClear"
+        />
+      </view>
 
-    <view class="client-picker-footer">
-      <t-button
-        theme="outline"
-        block
-        icon="add"
-        content="快捷新建客户"
-        bindtap="openCreateClientModal"
-      />
-    </view>
+      <view class="client-loading-state" wx:if="{{loadingClients}}">
+        <t-loading size="44rpx" theme="circular" />
+        <text>正在加载客户列表…</text>
+        <text class="client-loading-tip">请稍候，加载完成后可搜索或选择客户</text>
+      </view>
+
+      <scroll-view class="client-list-scroll" wx:else scroll-y show-scrollbar="{{false}}">
+        <view class="empty-client-tip" wx:if="{{!filteredClientList.length}}">
+          <text>未找到匹配客户</text>
+        </view>
+        <view
+          class="client-item-card {{selectedClientId === (item._id || item.id) ? 'selected' : ''}}"
+          wx:for="{{filteredClientList}}"
+          wx:key="_id"
+          data-id="{{item._id || item.id}}"
+          data-name="{{item.name}}"
+          data-phone="{{item.phone || ''}}"
+          data-company="{{item.companyName || item.company || ''}}"
+          bindtap="selectClientItem"
+        >
+          <view class="client-item-main">
+            <view class="client-item-name">{{item.name}}</view>
+            <view class="client-item-sub" wx:if="{{item.companyName || item.company || item.phone}}">
+              <text wx:if="{{item.companyName || item.company}}">{{item.companyName || item.company}}</text>
+              <text wx:if="{{item.phone}}"> · {{item.phone}}</text>
+            </view>
+          </view>
+          <t-icon wx:if="{{selectedClientId === (item._id || item.id)}}" name="check" size="36rpx" color="#2A9A87" />
+        </view>
+      </scroll-view>
+
+      <view class="client-picker-footer">
+        <button class="client-action" catchtap="openCreateClientModal">
+          <t-icon name="add" size="32rpx" />
+          <text>快捷新建客户</text>
+        </button>
+      </view>
+    </block>
   </view>
 </t-popup>
-
-<!-- 快捷新建客户弹窗 -->
-<t-dialog
-  wx:if="{{createClientVisible}}"
-  visible="{{createClientVisible}}"
-  title="快捷新建客户"
-  confirm-btn="保存并选中"
-  cancel-btn="取消"
-  t-class-confirm="quick-client-confirm"
-  bindconfirm="submitQuickClient"
-  bindcancel="closeCreateClientModal"
->
-  <view class="quick-client-form" slot="content">
-    <view class="quick-field">
-      <text class="quick-label">客户姓名 *</text>
-      <t-input
-        value="{{newClientName}}"
-        placeholder="请输入客户姓名"
-        bindchange="onNewClientNameChange"
-      />
-    </view>
-    <view class="quick-field">
-      <text class="quick-label">联系电话</text>
-      <t-input
-        value="{{newClientPhone}}"
-        placeholder="请输入手机号"
-        bindchange="onNewClientPhoneChange"
-      />
-    </view>
-    <view class="quick-field">
-      <text class="quick-label">公司名称</text>
-      <t-input
-        value="{{newClientCompany}}"
-        placeholder="请输入公司/单位名称"
-        bindchange="onNewClientCompanyChange"
-      />
-    </view>
-  </view>
-</t-dialog>

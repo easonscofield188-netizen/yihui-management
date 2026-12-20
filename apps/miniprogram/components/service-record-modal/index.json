@@ -10,6 +10,6 @@
     "t-picker": "tdesign-miniprogram/picker/picker",
     "t-picker-item": "tdesign-miniprogram/picker-item/picker-item",
     "t-search": "tdesign-miniprogram/search/search",
-    "t-dialog": "tdesign-miniprogram/dialog/dialog"
+    "t-loading": "tdesign-miniprogram/loading/loading"
   }
 }

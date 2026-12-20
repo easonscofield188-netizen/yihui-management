@@ -33,6 +33,11 @@ function getSceneDescription(sceneItem) {
   return SCENE_DEFAULT_DESCS['daily_maintenance'] || '提供长效绿植巡检、浇水、修剪施肥与定期日常养护服务';
 }
 
+const FLOWER_SCENES = [
+  { label: '鲜花供应', value: 'flower_supply', description: '鲜花零售、花艺布景及插花定制供应' },
+  { label: '绿植供应', value: 'plant_supply', description: '绿植销售、租赁摆放及养护更换供应' },
+];
+
 const FALLBACK_PROJECT_SCENES = [
   { label: '日常维护', value: 'daily_maintenance', description: '提供长效绿植巡检、浇水、修剪施肥与定期日常养护服务' },
   { label: '公司布景', value: 'company_scenery', description: '办公职场、前台大厅及会议室绿植美化与空间布景' },
@@ -69,11 +74,6 @@ Component({
     visible: {
       type: Boolean,
       value: false,
-      observer(newVal) {
-        if (newVal) {
-          this.initFormData();
-        }
-      },
     },
     projectId: {
       type: String,
@@ -90,11 +90,17 @@ Component({
     record: {
       type: Object,
       value: null,
-      observer(newVal) {
-        if (newVal && this.data.visible) {
-          this.initFormData();
-        }
-      },
+    },
+  },
+
+  // 等父页面同时传入弹窗状态、项目类型和编辑记录后，再选择对应的服务内容。
+  observers: {
+    'visible, projectType, record'(visible) {
+      if (visible) {
+        this.initFormData();
+      } else if (this.data.clientPickerVisible) {
+        this.setData({ clientPickerVisible: false, createClientVisible: false });
+      }
     },
   },
 
@@ -116,6 +122,7 @@ Component({
     clientSearchKeyword: '',
     loadingClients: false,
     createClientVisible: false,
+    creatingClient: false,
     newClientName: '',
     newClientPhone: '',
     newClientCompany: '',
@@ -165,10 +172,21 @@ Component({
               description,
             };
           });
-          patch.projectScenes = scenes;
-          const curScene = scenes.find((s) => s.value === this.data.selectedScene || s.label === this.data.content);
-          if (curScene) {
-            patch.selectedSceneDescription = getSceneDescription(curScene);
+          // 单独缓存普通长期项目的配置，异步加载完成时保留当前账本的选项。
+          const regularScenes = scenes.filter(scene => scene.value && !FLOWER_SCENES.some(item => item.value === scene.value));
+          this.regularScenes = regularScenes.length ? regularScenes : FALLBACK_PROJECT_SCENES;
+          if (this.data.projectType !== 'flower_plant') {
+            patch.projectScenes = this.regularScenes;
+            const curScene = this.regularScenes.find(scene => scene.value === this.data.selectedScene);
+            if (curScene) {
+              patch.selectedSceneDescription = getSceneDescription(curScene);
+            } else if (this.data.visible && !this.data.isEdit) {
+              const first = this.regularScenes[0];
+              patch.content = first.label;
+              patch.selectedScene = first.value;
+              patch.scenePickerValue = [first.value];
+              patch.selectedSceneDescription = getSceneDescription(first);
+            }
           }
         }
         if (Object.keys(patch).length) {
@@ -183,11 +201,7 @@ Component({
       const rec = this.data.record;
       const today = getTodayString();
       const isFlowerPlant = this.data.projectType === 'flower_plant';
-      const flowerScenes = [
-        { label: '鲜花供应', value: 'flower_supply', description: '鲜花零售、花艺布景及插花定制供应' },
-        { label: '绿植供应', value: 'plant_supply', description: '绿植销售、租赁摆放及养护更换供应' },
-      ];
-      const availableScenes = isFlowerPlant ? flowerScenes : (this.data.projectScenes || FALLBACK_PROJECT_SCENES);
+      const availableScenes = isFlowerPlant ? FLOWER_SCENES : (this.regularScenes || FALLBACK_PROJECT_SCENES);
       const defaultScene = availableScenes[0];
 
       if (rec) {
@@ -260,7 +274,7 @@ Component({
     },
 
     async openClientPicker() {
-      this.setData({ clientPickerVisible: true, clientSearchKeyword: '' });
+      this.setData({ clientPickerVisible: true, createClientVisible: false, clientSearchKeyword: '' });
       await this.fetchClients();
     },
 
@@ -271,7 +285,8 @@ Component({
     },
 
     closeClientPicker() {
-      this.setData({ clientPickerVisible: false });
+      if (this.data.creatingClient) return;
+      this.setData({ clientPickerVisible: false, createClientVisible: false });
     },
 
     async fetchClients(keyword = '') {
@@ -327,6 +342,7 @@ Component({
     },
 
     openCreateClientModal() {
+      if (!this.data.clientPickerVisible) return;
       this.setData({
         createClientVisible: true,
         newClientName: this.data.clientSearchKeyword || '',
@@ -336,6 +352,7 @@ Component({
     },
 
     closeCreateClientModal() {
+      if (this.data.creatingClient) return;
       this.setData({ createClientVisible: false });
     },
 
@@ -352,14 +369,17 @@ Component({
     },
 
     async submitQuickClient() {
+      if (this.data.creatingClient) return;
       const { newClientName, newClientPhone, newClientCompany } = this.data;
       if (!newClientName) {
         wx.showToast({ title: '请输入客户姓名', icon: 'none' });
         return;
       }
+      this.setData({ creatingClient: true });
       wx.showLoading({ title: '正在创建客户...', mask: true });
+      let feedback;
       try {
-        const res = await api.callFunction('clientsService', 'createClient', {
+        const createdClient = await api.createClient({
           name: newClientName,
           phone: newClientPhone,
           companyName: newClientCompany,
@@ -367,22 +387,25 @@ Component({
           roleCode: 'customer',
           source: 'quick_create',
         });
-        const createdClient = (res && res.data) || res;
-        const clientId = createdClient._id || createdClient.id;
-        wx.showToast({ title: '客户创建成功', icon: 'success' });
+        const clientId = createdClient?._id || createdClient?.id;
+        if (!clientId) throw new Error('未获取到客户信息，请重试');
+        // 同名客户会返回已有档案，按实际选中的客户信息回填。
         this.setData({
           selectedClientId: clientId,
-          selectedClientName: newClientName,
-          selectedClientPhone: newClientPhone,
-          selectedClientCompany: newClientCompany,
+          selectedClientName: createdClient.name || newClientName,
+          selectedClientPhone: createdClient.phone || '',
+          selectedClientCompany: createdClient.companyName || createdClient.company || '',
           createClientVisible: false,
           clientPickerVisible: false,
         });
+        feedback = { title: createdClient.existed ? '客户已存在，已选中' : '客户创建成功', icon: 'success' };
       } catch (err) {
-        wx.showToast({ title: err.message || '新建客户失败', icon: 'none' });
+        feedback = { title: err.message || '新建客户失败', icon: 'none' };
       } finally {
+        this.setData({ creatingClient: false });
         wx.hideLoading();
       }
+      wx.showToast(feedback);
     },
 
     recalculateUnreceived() {

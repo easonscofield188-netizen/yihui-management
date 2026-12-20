@@ -407,9 +407,17 @@
   display: flex;
   box-sizing: border-box;
   width: 100%;
-  max-height: 75vh;
+  max-height: 82vh;
+  overflow: hidden;
+  border-radius: 40rpx 40rpx 0 0;
   flex-direction: column;
   background: #f9f9ff;
+}
+
+.client-picker-dialog .dialog-header,
+.client-search-bar,
+.client-picker-footer {
+  flex-shrink: 0;
 }
 
 .client-search-bar {
@@ -420,7 +428,8 @@
 .client-list-scroll {
   box-sizing: border-box;
   width: 100%;
-  max-height: 50vh;
+  height: 46vh;
+  min-height: 0;
   padding: 16rpx 32rpx;
 }
 
@@ -485,25 +494,65 @@
 }
 
 .client-picker-footer {
+  position: relative;
+  z-index: 1;
   padding: 20rpx 32rpx calc(20rpx + env(safe-area-inset-bottom));
   background: #ffffff;
   border-top: 2rpx solid #eef2fa;
 }
 
 .quick-client-form {
-  padding: 12rpx 0;
+  box-sizing: border-box;
+  width: 100%;
+  height: 524rpx;
+  max-height: 48vh;
+  min-height: 0;
 }
 
 .quick-field {
-  margin-bottom: 20rpx;
+  margin: 22rpx 32rpx;
 }
 
-.quick-label {
-  display: block;
-  margin-bottom: 8rpx;
-  color: #242c3a;
-  font-size: 25rpx;
+.quick-client-input {
+  box-sizing: border-box;
+  min-height: 84rpx;
+  padding: 0 20rpx;
+  border: 2rpx solid #d4e4df;
+  border-radius: 16rpx;
+  background: #fff;
+}
+
+.quick-client-actions {
+  display: flex;
+  gap: 20rpx;
+}
+
+.client-picker-footer .client-action {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 10rpx;
+  box-sizing: border-box;
+  width: 100%;
+  height: 84rpx;
+  margin: 0;
+  padding: 0 12rpx;
+  border-radius: 18rpx;
+  background: #e8f6f4;
+  color: #176b58;
+  font-size: 28rpx;
   font-weight: 600;
+}
+
+.client-action::after {
+  border: 0;
+}
+
+.client-picker-footer .quick-client-confirm {
+  flex: 2;
+  background: linear-gradient(135deg, #36ad97, #2a9a87);
+  color: #fff;
 }
 
 /* 与项目首页保持一致的青绿色账务表单体系。 */
@@ -518,7 +567,7 @@
 .input-shell:focus-within { border-color: #2e9f8b; box-shadow: 0 0 0 4rpx rgba(46, 159, 139, .14); }
 .scene-desc-card { border-left-color: #2e9f8b; background: #effaf7; }
 .scene-desc-title { color: #187a68; }
-.scene-desc-text, .grid-label, .quick-label { color: #425a54; }
+.scene-desc-text, .grid-label { color: #425a54; }
 .form-card-box { border-color: #cbe9e1; border-radius: 24rpx; box-shadow: 0 10rpx 24rpx rgba(46, 159, 139, .06); }
 .add-cost-btn { border-color: #bfe5db; background: #e8f6f4; color: #187a68; }
 .empty-cost-tip, .settlement-toggle-row { background: #f0f8f6; }
@@ -533,4 +582,3 @@
 .client-search-bar, .client-picker-footer { background: #ffffff; }
 .client-item-card { border-color: #dceee9; border-radius: 20rpx; }
 .client-item-card.selected { border-color: #2e9f8b; background: #eef9f6; box-shadow: 0 8rpx 18rpx rgba(46, 159, 139, .1); }
-.quick-client-confirm { --td-button-primary-bg-color: #2e9f8b; --td-button-primary-border-color: #2e9f8b; background: linear-gradient(135deg, #36ad97, #2a9a87) !important; }
