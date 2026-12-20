@@ -51,11 +51,16 @@ const DEFAULT_COST_CATEGORIES = [
 ];
 
 function getTodayString() {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+  return new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+// 严格检查自然日，避免无效日期被自动顺延到下个月。
+function getServiceDateError(value) {
+  if (!value) return '请选择服务日期';
+  if (typeof value !== 'string' || !/^[1-9]\d{3}-\d{2}-\d{2}$/.test(value)) return '服务日期格式不正确';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) return '服务日期无效';
+  return value > getTodayString() ? '服务日期不能晚于今天' : '';
 }
 
 Component({
@@ -207,7 +212,8 @@ Component({
         });
         this.setData({
           isEdit: true,
-          serviceDate: String(rec.serviceDate || today).slice(0, 10),
+          serviceDate: getServiceDateError(rec.serviceDate) ? '' : rec.serviceDate,
+          maxDate: today,
           content: finalContent,
           selectedScene: matchedScene ? matchedScene.value : (isFlowerPlant ? 'flower_supply' : 'daily_maintenance'),
           scenePickerValue: [matchedScene ? matchedScene.value : (isFlowerPlant ? 'flower_supply' : 'daily_maintenance')],
@@ -231,6 +237,7 @@ Component({
         this.setData({
           isEdit: false,
           serviceDate: today,
+          maxDate: today,
           content: initScene ? initScene.label : (isFlowerPlant ? '鲜花供应' : '日常维护'),
           selectedScene: initScene ? initScene.value : (isFlowerPlant ? 'flower_supply' : 'daily_maintenance'),
           scenePickerValue: [initScene ? initScene.value : (isFlowerPlant ? 'flower_supply' : 'daily_maintenance')],
@@ -430,7 +437,7 @@ Component({
     },
 
     openDatePicker() {
-      this.setData({ datePickerVisible: true });
+      this.setData({ maxDate: getTodayString(), datePickerVisible: true });
     },
 
     closeDatePicker() {
@@ -438,12 +445,13 @@ Component({
     },
 
     onDateConfirm(e) {
-      const rawVal = e.detail.value || getTodayString();
-      const dateOnly = String(rawVal).slice(0, 10);
-      this.setData({
-        serviceDate: dateOnly,
-        datePickerVisible: false,
-      });
+      const serviceDate = e.detail?.value;
+      const error = getServiceDateError(serviceDate);
+      if (error) {
+        wx.showToast({ title: error, icon: 'none' });
+        return;
+      }
+      this.setData({ serviceDate, datePickerVisible: false });
     },
 
     addCostItem() {
@@ -622,8 +630,9 @@ Component({
         wx.showToast({ title: '缺少项目信息', icon: 'none' });
         return;
       }
-      if (!serviceDate) {
-        wx.showToast({ title: '请选择服务日期', icon: 'none' });
+      const dateError = getServiceDateError(serviceDate);
+      if (dateError) {
+        wx.showToast({ title: dateError, icon: 'none' });
         return;
       }
       if (!content.trim()) {

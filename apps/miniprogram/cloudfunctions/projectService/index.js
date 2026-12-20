@@ -595,7 +595,7 @@ function getCostSettledLabel(value, defaultValue = true) {
 }
 
 function getServerDateOnly() {
-  return new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return getBeijingToday();
 }
 
 
@@ -732,11 +732,19 @@ function validateRecordAmounts(receivableAmount, receivedAmount, isSettled) {
   return { receivableCents, receivedCents, unreceivedCents: receivableCents - receivedCents };
 }
 
+// 服务流水只保存有效自然日，缺失或异常时拒绝写入，避免覆盖原日期。
+function getServiceDateError(value) {
+  if (!value) return '请选择服务日期';
+  if (typeof value !== 'string' || !/^[1-9]\d{3}-\d{2}-\d{2}$/.test(value)) return '服务日期格式不正确';
+  if (!toOverviewDate(value)) return '服务日期无效';
+  return value > getBeijingToday() ? '服务日期不能晚于今天' : '';
+}
+
 async function addServiceRecord(params, currentUser, access) {
   const { projectId, serviceDate, content, costs = [], receivableAmount = 0, receivedAmount = 0, isSettled = false } = params || {};
-  if (!projectId || !serviceDate || !content) {
-    return { code: 400, message: '请填写服务日期与服务内容' };
-  }
+  const dateError = getServiceDateError(serviceDate);
+  if (dateError) return { code: 400, message: dateError };
+  if (!projectId || !content) return { code: 400, message: '请填写项目与服务内容' };
   const project = await getScopedProject(projectId, access);
   if (!project) return { code: 404, message: '项目不存在或无权访问' };
   if (!['long_term', 'flower_plant'].includes(project.type)) return { code: 400, message: '当前项目不支持服务流水' };
@@ -771,7 +779,7 @@ async function addServiceRecord(params, currentUser, access) {
   const recordDoc = {
     projectId,
     dataScope: DATA_SCOPE.REAL,
-    serviceDate: String(serviceDate).slice(0, 10),
+    serviceDate,
     scene: params.scene || '',
     content: String(content).trim(),
     ...clientSnapshot,
@@ -835,9 +843,9 @@ async function listServiceRecords(params, access) {
   // 自动自愈补齐：若长期合作项目的履约记录为空，自动根据项目首次创建数据生成首笔服务履约记录
   if (total === 0 && !serviceDate && includePeriodMetrics !== true && !access.isReview) {
     try {
-      const projDoc = await db.collection('projects').doc(projectId).get();
-      const proj = projDoc.data;
-      if (proj && proj.type === 'long_term') {
+      const proj = project;
+      const initialDate = String(proj.startDate || proj.completedTime || '').slice(0, 10);
+      if (proj.type === 'long_term' && !getServiceDateError(initialDate)) {
         const numReceivable = Number(proj.amount) || 0;
         const numReceived = Number(proj.receivedAmount) || 0;
         const costsData = Array.isArray(proj.costs) ? proj.costs : [];
@@ -852,7 +860,6 @@ async function listServiceRecords(params, access) {
         };
         const projScene = proj.scene || 'daily_maintenance';
         const sceneLabel = proj.sceneLabel || SCENE_LABEL_MAP[projScene] || '日常维护';
-        const initialDate = String(proj.startDate || proj.completedTime || proj.createTime || '').slice(0, 10) || new Date().toISOString().slice(0, 10);
         const firstRecord = {
           projectId,
           dataScope: access.dataScope,
@@ -966,6 +973,8 @@ async function deleteServiceRecord(params, access) {
 async function updateServiceRecord(params, access) {
   const { recordId, projectId, serviceDate, content, scene, costs = [], receivableAmount = 0, receivedAmount = 0, isSettled = false, voucherFileIds = [], vouchers = [] } = params || {};
   if (!recordId || !projectId) return { code: 400, message: '参数不完整' };
+  const dateError = getServiceDateError(serviceDate);
+  if (dateError) return { code: 400, message: dateError };
   const project = await getScopedProject(projectId, access);
   if (!project || !['long_term', 'flower_plant'].includes(project.type)) return { code: 404, message: '项目不存在或无权访问' };
   const recordResult = await db.collection(SERVICE_RECORDS_COLLECTION)
@@ -1001,7 +1010,7 @@ async function updateServiceRecord(params, access) {
   
   await db.collection(SERVICE_RECORDS_COLLECTION).doc(recordId).update({
     data: {
-      serviceDate: String(serviceDate).slice(0, 10),
+      serviceDate,
       content: String(content).trim(),
       scene: scene || '',
       ...clientSnapshot,
@@ -2078,6 +2087,11 @@ async function createProject(params) {
 
   // 2. 安全校验
   if (type === 'long_term') {
+    // 旧管理端将首次服务日期放在项目周期首日。
+    const firstServiceDate = startDate || (Array.isArray(period) && period[0]);
+    const dateError = getServiceDateError(firstServiceDate);
+    if (dateError) return { code: 400, message: dateError };
+    params.startDate = firstServiceDate;
     const hasFutureSubProjectDate = Array.isArray(subProjects) && subProjects.some(item => isFutureDateValue(item.startDate));
     if (hasFutureSubProjectDate) {
       return { code: 400, message: '长期项目子项目开始日期不能晚于当前日期' };
@@ -2186,9 +2200,9 @@ async function createProject(params) {
       data.typeLabel = '长期';
       data.status = 'in_cooperation';
       data.statusLabel = '合作中';
-      data.latestServiceDate = String(startDate).slice(0, 10);
+      data.latestServiceDate = data.startDate;
       data.serviceRecordsCount = 0;
-      data.completedTime = String(startDate).slice(0, 10);
+      data.completedTime = data.startDate;
     } else {
       // 常规项目状态完全由收款和成本结算情况决定；交付时间使用用户填写的交付日期。
       data.completedTime = String(startDate).slice(0, 10);
@@ -2211,7 +2225,7 @@ async function createProject(params) {
       const firstRecord = {
         projectId: res._id,
         dataScope: DATA_SCOPE.REAL,
-        serviceDate: String(startDate).slice(0, 10),
+        serviceDate: data.startDate,
         scene: params.scene || 'daily_maintenance',
         content: params.sceneLabel || (params.scene === 'daily_maintenance' ? '日常维护' : params.scene) || '日常维护',
         costs: costsData,
