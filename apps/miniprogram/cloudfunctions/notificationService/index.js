@@ -1,3 +1,7 @@
+/**
+ * 腾讯云函数: notificationService
+ * 功能：站内消息通知查询、详情读取、已读/删除管理及微信订阅消息授权管理
+ */
 'use strict';
 
 const cloud = require('wx-server-sdk');
@@ -154,17 +158,24 @@ async function listNotificationIds(data, current) {
   };
 }
 
+/**
+ * 获取单条通知详情并自动标记为已读（使用 where 查询避免记录不存在时直接抛异常）
+ * @param {Object} data 请求参数（含通知 id）
+ * @param {Object} current 当前登录用户上下文
+ * @returns {Promise<Object>} 通知与关联项目变更事件详情
+ */
 async function getNotificationDetail(data, current) {
   const id = String(data.id || '').trim();
   if (!id) return { code: 400, message: '缺少通知 ID' };
-  const notificationResult = await db.collection(NOTIFICATION_COLLECTION).doc(id).get();
-  const notification = notificationResult.data;
+  const notificationResult = await db.collection(NOTIFICATION_COLLECTION).where({ _id: id }).limit(1).get();
+  const notification = (notificationResult.data || [])[0] || null;
   if (!notification || notification.recipientUserId !== current.userId) {
     return { code: 404, message: '通知不存在' };
   }
   const eventResult = notification.eventId
-    ? await db.collection(PROJECT_CHANGE_EVENT_COLLECTION).doc(notification.eventId).get()
-    : { data: null };
+    ? await db.collection(PROJECT_CHANGE_EVENT_COLLECTION).where({ _id: notification.eventId }).limit(1).get()
+    : { data: [] };
+  const eventDoc = (eventResult.data || [])[0] || null;
   if (notification.readStatus !== READ_STATUS.READ) {
     await db.collection(NOTIFICATION_COLLECTION).doc(id).update({
       data: {
@@ -180,7 +191,7 @@ async function getNotificationDetail(data, current) {
   return {
     code: 0,
     message: '查询成功',
-    data: { notification, event: eventResult.data || null }
+    data: { notification, event: eventDoc }
   };
 }
 
