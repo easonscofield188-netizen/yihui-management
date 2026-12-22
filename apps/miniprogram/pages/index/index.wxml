@@ -26,7 +26,7 @@
         class="top-type-tab {{projectType === 'long_term' ? 'active' : ''}}"
         data-type="long_term"
         bindtap="onProjectTypeTap"
-      >长期合作</view>
+      >长期项目</view>
     </view>
 
     <view class="selection-toolbar" wx:if="{{selectionMode}}">
@@ -97,13 +97,9 @@
             <view wx:if="{{selectionMode && !item.isServiceRecord}}" class="selection-check" data-id="{{item._id}}" catchtap="onProjectSelectionTap">
               <t-icon name="{{item.selected ? 'check-circle-filled' : 'circle'}}" size="42rpx" color="{{item.selected ? '#1a365d' : '#a9b0bb'}}" />
             </view>
-            <view wx:if="{{item.type === 'long_term'}}" class="type-badge longterm-badge">
+            <view wx:if="{{item.isLongTerm}}" class="type-badge longterm-badge">
               <t-icon name="repeat" size="22rpx" color="#c2410c" />
               <text>长期</text>
-            </view>
-            <view wx:elif="{{item.type === 'flower_plant'}}" class="type-badge longterm-badge">
-              <t-icon name="tree-square-dot" size="22rpx" color="#c2410c" />
-              <text>鲜花绿植</text>
             </view>
             <view wx:else class="type-badge normal-badge">
               <text>常规</text>

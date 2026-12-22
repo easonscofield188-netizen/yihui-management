@@ -509,7 +509,7 @@ Page({
       selectedIds: [],
       allSelected: false,
     }, () => {
-      const typeLabels = { "": "全部项目", "normal": "常规项目", "long_term": "长期合作" };
+      const typeLabels = { "": "全部项目", "normal": "常规项目", "long_term": "长期项目" };
       this.loadProjects(true, `正在加载${typeLabels[projectType]}...`);
     });
   },
@@ -518,7 +518,7 @@ Page({
     const { id, name, type } = event.currentTarget.dataset;
     this.setData({
       activeProjectId: id,
-      activeProjectName: name || "长期合作项目",
+      activeProjectName: name || "长期项目",
       activeProjectType: type || "long_term",
       serviceModalVisible: true,
     });

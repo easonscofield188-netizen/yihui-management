@@ -273,7 +273,7 @@ Page({
     const role = client.roleCode || client.role || this.data.form.role;
     const source = client.source || this.data.form.source;
     const currentName = this.data.form.name ? this.data.form.name.trim() : "";
-    const name = currentName || (this.data.form.type === "long_term" ? `${client.name}-长期合作` : "");
+    const name = currentName || (this.data.form.type === "long_term" ? `${client.name}-长期项目` : "");
     this.setData({
       "form.client": client.name,
       "form.clientId": client._id || client.id || "",

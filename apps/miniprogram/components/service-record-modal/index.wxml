@@ -11,7 +11,7 @@
   <view class="service-dialog">
     <view class="dialog-header">
       <view class="dialog-title-wrap">
-        <view class="dialog-badge">{{projectType === 'flower_plant' ? '鲜花绿植' : '长期合作'}}</view>
+        <view class="dialog-badge">长期项目</view>
         <text class="dialog-title">{{isEdit ? (projectType === 'flower_plant' ? '编辑业务记录' : '编辑服务记录') : (projectType === 'flower_plant' ? '点击添加一条新的服务内容/收支' : '新增服务履约与记账')}}</text>
       </view>
       <view class="close-btn" bindtap="closeModal">

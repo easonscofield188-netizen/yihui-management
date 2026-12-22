@@ -368,7 +368,7 @@ Page({
       explainDialogVisible: true,
       explainDialogTitle: '总项目成本计算说明',
       explainNormalLines: [
-        '统计规则：汇总当前筛选范围内所有常规项目、长期项目及鲜花绿植流水的订单直接成本（含已支付与待支付成本）。',
+        '统计规则：汇总当前筛选范围内所有常规项目及长期项目的订单直接成本（含已支付与待支付成本）。',
       ],
       explainInlinePrefix: '不含费用：',
       explainHighlightText: '不含房租、水电、物业、办公行政等公司日常运营支出（此类支出单独统计在下方“公司运营支出”中，避免在综合净利润里重复扣减）。',

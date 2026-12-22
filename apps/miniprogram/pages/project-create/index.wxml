@@ -15,7 +15,7 @@
     scroll-into-view="{{scrollTarget}}"
     show-scrollbar="{{false}}"
   >
-    <view class="intro"><view class="intro-title">{{form.type === 'long_term' ? '长期合作服务项目' : '基础与客户信息'}}</view><view>{{form.type === 'long_term' ? '创建长期周期性服务项目，随时记录日常履约与收支。' : '填写核心详情以开启您的项目之旅。'}}</view></view>
+    <view class="intro"><view class="intro-title">{{form.type === 'long_term' ? '长期项目' : '基础与客户信息'}}</view><view>{{form.type === 'long_term' ? '创建长期周期性服务项目，随时记录日常履约与收支。' : '填写核心详情以开启您的项目之旅。'}}</view></view>
 
     <view class="form-card">
       <view class="field-label" wx:if="{{!isClosedEdit && !isEditMode}}">项目类型</view>
@@ -26,7 +26,7 @@
         </view>
         <view class="type-segment-item {{form.type === 'long_term' ? 'active' : ''}}" data-type="long_term" bindtap="onProjectTypeChange">
           <t-icon name="repeat" size="32rpx" color="{{form.type === 'long_term' ? '#ffffff' : '#002045'}}" />
-          <text>长期合作（周期维护）</text>
+          <text>长期项目（周期维护）</text>
         </view>
       </view>
 

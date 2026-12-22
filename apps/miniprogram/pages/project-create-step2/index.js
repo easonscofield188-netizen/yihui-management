@@ -205,7 +205,7 @@ Page({
     if (this.data.isLongTerm) {
       wx.showModal({
         title: "成本支出确认",
-        content: "本次长期合作首次服务是否有成本支出？",
+        content: "本次长期项目首次服务是否有成本支出？",
         cancelText: "无成本",
         confirmText: "有成本",
         confirmColor: "#2E9F8B",
@@ -231,7 +231,7 @@ Page({
       const deliveryDate = String(draft.startDate).slice(0, 10);
       const res = await api.createProject({
         type: "long_term",
-        name: draft.name ? draft.name.trim() : `${draft.client.trim()}-长期合作`,
+        name: draft.name ? draft.name.trim() : `${draft.client.trim()}-长期项目`,
         client: draft.client.trim(),
         clientId: draft.clientId,
         role: draft.role,
