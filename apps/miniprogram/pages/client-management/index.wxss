@@ -1,3 +1,4 @@
+/* 客户管理页面样式：包含列表卡片、筛选栏、编辑/影响弹窗与多客户合并抽屉 */
 page { background: #f9f9ff; }
 .client-page { min-height: 100vh; padding-bottom: calc(60rpx + env(safe-area-inset-bottom)); background: #f9f9ff; color: #121c2c; }
 .page-nav { position: fixed; top: 0; right: 0; left: 0; z-index: 20; box-sizing: border-box; border-bottom: 2rpx solid #edf0f5; background: rgba(249,249,255,.97); }
@@ -13,7 +14,16 @@ page { background: #f9f9ff; }
 .filter-chip { display: flex; height: 56rpx; padding: 0 22rpx; align-items: center; justify-content: center; border: 2rpx solid #dbe3f1; border-radius: 999rpx; background: #f7f9fd; color: #535b68; font-size: 23rpx; }
 .filter-chip.active { border-color: #2A9A87; background: linear-gradient(135deg, #36AD97, #2A9A87); color: #fff; font-weight: 600; }
 .summary-row { display: flex; padding: 26rpx 34rpx 10rpx; align-items: center; justify-content: space-between; color: #253047; font-size: 28rpx; font-weight: 700; }
+.summary-left { display: flex; align-items: baseline; gap: 14rpx; }
 .summary-count { color: #74777f; font-size: 23rpx; font-weight: 500; }
+.merge-entry-btn { display: flex; height: 56rpx; padding: 0 22rpx; align-items: center; gap: 6rpx; border: 2rpx solid #bfe8de; border-radius: 999rpx; background: #eaf7f4; color: #187a68; font-size: 24rpx; font-weight: 700; }
+.merge-toolbar { display: flex; padding: 20rpx 34rpx; align-items: center; justify-content: space-between; border-bottom: 2rpx solid #dceee9; background: #effaf7; }
+.merge-toolbar-cancel { color: #5f6368; font-size: 27rpx; }
+.merge-toolbar-count { color: #182220; font-size: 28rpx; font-weight: 700; }
+.merge-toolbar-next { padding: 10rpx 26rpx; border-radius: 999rpx; background: linear-gradient(135deg, #36AD97, #2A9A87); color: #ffffff; font-size: 25rpx; font-weight: 700; }
+.merge-toolbar-next.disabled { background: #cbd5e1; color: #ffffff; }
+.merge-check { display: flex; flex: none; align-items: center; justify-content: center; }
+.client-card.merge-selected { border-color: #2A9A87 !important; background: linear-gradient(155deg, #f3fbf9 0%, #e8f7f3 100%); }
 .client-list { padding: 16rpx 32rpx 40rpx; }
 .client-card { position: relative; overflow: hidden; margin-bottom: 34rpx; padding: 30rpx 28rpx 28rpx; border: 2rpx solid #d5ebe5; border-radius: 24rpx; background: linear-gradient(155deg, #ffffff 0%, #f8fcfb 100%); transform: translateZ(0); transition: transform .16s ease, box-shadow .16s ease; }
 .client-card.tone-blue { border-color: #c9e8df; box-shadow: 0 5rpx 10rpx rgba(46,159,139,.08), 0 18rpx 38rpx rgba(46,159,139,.12); }
@@ -42,7 +52,19 @@ page { background: #f9f9ff; }
 .empty-state { display: flex; min-height: 560rpx; flex-direction: column; align-items: center; justify-content: center; color: #74777f; font-size: 24rpx; }
 .empty-title { margin: 18rpx 0 8rpx; color: #303846; font-size: 30rpx; font-weight: 700; }
 .list-loading { display: flex; padding: 30rpx; align-items: center; justify-content: center; gap: 12rpx; color: #9299a6; font-size: 23rpx; }
-.impact-sheet,.editor-sheet { box-sizing: border-box; padding: 16rpx 32rpx calc(32rpx + env(safe-area-inset-bottom)); border-radius: 40rpx 40rpx 0 0; background: #f4f8f7; box-shadow: 0 -12rpx 32rpx rgba(24,34,32,.12); }
+.impact-sheet,.editor-sheet,.merge-sheet { box-sizing: border-box; padding: 16rpx 32rpx calc(32rpx + env(safe-area-inset-bottom)); border-radius: 40rpx 40rpx 0 0; background: #f4f8f7; box-shadow: 0 -12rpx 32rpx rgba(24,34,32,.12); }
+.merge-sheet-scroll { max-height: 66vh; }
+.merge-client-options { display: flex; flex-direction: column; gap: 12rpx; }
+.merge-client-option { display: flex; padding: 18rpx 20rpx; align-items: center; justify-content: space-between; gap: 14rpx; border: 2rpx solid #dce9e5; border-radius: 16rpx; background: #ffffff; }
+.merge-client-option.active { border-color: #2A9A87; background: #effaf7; }
+.merge-option-main { min-width: 0; flex: 1; }
+.merge-option-name { color: #182220; font-size: 27rpx; font-weight: 700; }
+.merge-option-meta { margin-top: 4rpx; color: #64748b; font-size: 22rpx; }
+.field-label-between { display: flex; align-items: center; justify-content: space-between; }
+.field-reset-link { color: #2A9A87; font-size: 22rpx; font-weight: 600; margin-bottom: 10rpx; }
+.merge-two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16rpx; }
+.select-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.merge-project-list { padding: 6rpx 16rpx; border: 2rpx solid #e2ece9; border-radius: 16rpx; background: #ffffff; }
 .sheet-handle { width: 72rpx; height: 8rpx; margin: 0 auto 22rpx; border-radius: 999rpx; background: #d9dce1; }
 .sheet-title { color: #162238; font-size: 32rpx; font-weight: 700; }
 .impact-tip { display: flex; margin-top: 20rpx; padding: 20rpx; align-items: flex-start; gap: 12rpx; border-radius: 16rpx; background: #e8f6f4; color: #276359; font-size: 24rpx; line-height: 36rpx; }

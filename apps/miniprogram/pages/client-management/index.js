@@ -1,3 +1,6 @@
+/**
+ * 小程序客户管理页：支持客户搜索筛选、编辑同步项目、安全删除及多客户合并
+ */
 const api = require("../../utils/api");
 
 const FALLBACK_ROLES = [{ label: "利益相关者", value: "stakeholder" }];
@@ -58,7 +61,21 @@ Page({
     },
     editRoleLabel: "",
     editSourceLabel: "",
+    mergeSelectionMode: false,
+    selectedMergeIds: [],
+    mergeSheetVisible: false,
+    mergePrepared: null,
+    mergeForm: {
+      targetClientId: "",
+      name: "",
+      roleCode: "",
+      source: "",
+    },
+    mergeRoleLabel: "",
+    mergeSourceLabel: "",
+    mergeNameCustomized: false,
     pickerVisible: false,
+    pickerScope: "edit",
     pickerField: "",
     pickerTitle: "",
     pickerOptions: [],
@@ -130,6 +147,7 @@ Page({
   },
 
   decorateClient(client, listIndex = 0) {
+    const selectedSet = new Set(this.data.selectedMergeIds || []);
     return {
       ...client,
       avatarText: String(client.name || "客").slice(0, 1),
@@ -137,6 +155,7 @@ Page({
       roleLabel: optionLabel(this.data.roleOptions, client.roleCode || client.role),
       sourceLabel: optionLabel(this.data.sourceOptions, client.source),
       updateTimeText: timeText(client.updateTime),
+      mergeSelected: selectedSet.has(client.id),
     };
   },
 
@@ -259,14 +278,17 @@ Page({
 
   openEditPicker(event) {
     const field = event.currentTarget.dataset.field;
+    const scope = event.currentTarget.dataset.scope || "edit";
     const isRole = field === "roleCode";
     const options = isRole ? this.data.roleOptions : this.data.sourceOptions;
+    const sourceForm = scope === "merge" ? this.data.mergeForm : this.data.editForm;
     this.setData({
       pickerVisible: true,
+      pickerScope: scope,
       pickerField: field,
       pickerTitle: isRole ? "选择客户角色" : "选择来源渠道",
       pickerOptions: options,
-      pickerValue: [this.data.editForm[field]],
+      pickerValue: [sourceForm[field]],
     });
   },
 
@@ -277,7 +299,18 @@ Page({
   onPickerConfirm(event) {
     const value = event.detail.value[0];
     const field = this.data.pickerField;
+    const scope = this.data.pickerScope || "edit";
     const options = field === "roleCode" ? this.data.roleOptions : this.data.sourceOptions;
+    if (scope === "merge") {
+      this.setData({
+        [`mergeForm.${field}`]: value,
+        ...(field === "roleCode"
+          ? { mergeRoleLabel: optionLabel(options, value) }
+          : { mergeSourceLabel: optionLabel(options, value) }),
+        pickerVisible: false,
+      });
+      return;
+    }
     this.setData({
       [`editForm.${field}`]: value,
       ...(field === "roleCode"
@@ -285,6 +318,192 @@ Page({
         : { editSourceLabel: optionLabel(options, value) }),
       pickerVisible: false,
     });
+  },
+
+  // 进入客户合并多选模式
+  enterMergeSelectionMode() {
+    if (this.data.operating) return;
+    this.setData({
+      mergeSelectionMode: true,
+      selectedMergeIds: [],
+      clients: this.data.clients.map(item => ({ ...item, mergeSelected: false })),
+    });
+  },
+
+  exitMergeSelectionMode() {
+    this.setData({
+      mergeSelectionMode: false,
+      selectedMergeIds: [],
+      clients: this.data.clients.map(item => ({ ...item, mergeSelected: false })),
+    });
+  },
+
+  onClientCardTap(event) {
+    if (!this.data.mergeSelectionMode || this.data.operating) return;
+    const id = String(event.currentTarget.dataset.id || "");
+    if (!id) return;
+    const exists = this.data.selectedMergeIds.includes(id);
+    const nextIds = exists
+      ? this.data.selectedMergeIds.filter(item => item !== id)
+      : this.data.selectedMergeIds.concat(id);
+    const nextSet = new Set(nextIds);
+    this.setData({
+      selectedMergeIds: nextIds,
+      clients: this.data.clients.map(item => ({ ...item, mergeSelected: nextSet.has(item.id) })),
+    });
+  },
+
+  // 查询受影响项目与服务流水，打开客户合并配置抽屉
+  async openMergeSheet() {
+    if (this.data.operating) return;
+    if (this.data.selectedMergeIds.length < 2) {
+      wx.showToast({ title: "请至少选择 2 位客户进行合并", icon: "none" });
+      return;
+    }
+    this.setData({ operating: true, loadingMessage: "正在核对合并影响范围..." });
+    try {
+      const prepared = await api.prepareMergeClients(this.data.selectedMergeIds);
+      const decoratedClients = (prepared.clients || []).map(c => ({
+        ...c,
+        roleLabel: optionLabel(this.data.roleOptions, c.roleCode || c.role),
+        sourceLabel: optionLabel(this.data.sourceOptions, c.source),
+      }));
+      const defaultTarget = decoratedClients.find(c => c.id === prepared.defaultTargetClientId) || decoratedClients[0] || {};
+      this.setData({
+        mergePrepared: { ...prepared, clients: decoratedClients },
+        mergeSheetVisible: true,
+        mergeForm: {
+          targetClientId: defaultTarget.id || "",
+          name: defaultTarget.name || "",
+          roleCode: defaultTarget.roleCode || this.data.roleOptions[0]?.value || "",
+          source: defaultTarget.source || this.data.sourceOptions[0]?.value || "",
+        },
+        mergeRoleLabel: optionLabel(this.data.roleOptions, defaultTarget.roleCode),
+        mergeSourceLabel: optionLabel(this.data.sourceOptions, defaultTarget.source),
+        mergeNameCustomized: false,
+      });
+    } catch (error) {
+      wx.showToast({ title: error.message || "获取合并预览失败", icon: "none" });
+    } finally {
+      this.setData({ operating: false });
+    }
+  },
+
+  closeMergeSheet() {
+    if (this.data.operating) return;
+    this.setData({ mergeSheetVisible: false, pickerVisible: false });
+  },
+
+  onMergeSheetVisibleChange(event) {
+    if (!event.detail.visible) this.closeMergeSheet();
+  },
+
+  // 切换要保留的主客户：自动带出该客户的名称、角色与渠道
+  selectMergeTargetClient(event) {
+    const id = String(event.currentTarget.dataset.id || "");
+    const clients = this.data.mergePrepared?.clients || [];
+    const target = clients.find(c => c.id === id);
+    if (!target) return;
+    this.setData({
+      mergeForm: {
+        targetClientId: target.id,
+        name: target.name,
+        roleCode: target.roleCode || this.data.roleOptions[0]?.value || "",
+        source: target.source || this.data.sourceOptions[0]?.value || "",
+      },
+      mergeRoleLabel: optionLabel(this.data.roleOptions, target.roleCode),
+      mergeSourceLabel: optionLabel(this.data.sourceOptions, target.source),
+      mergeNameCustomized: false,
+    });
+  },
+
+  onMergeNameInput(event) {
+    const value = String(event.detail.value || "");
+    const target = (this.data.mergePrepared?.clients || []).find(c => c.id === this.data.mergeForm.targetClientId);
+    this.setData({
+      "mergeForm.name": value,
+      mergeNameCustomized: Boolean(target && value.trim() !== target.name),
+    });
+  },
+
+  resetMergeNameToTarget() {
+    const target = (this.data.mergePrepared?.clients || []).find(c => c.id === this.data.mergeForm.targetClientId);
+    if (!target) return;
+    this.setData({
+      "mergeForm.name": target.name,
+      mergeNameCustomized: false,
+    });
+  },
+
+  confirmMergeClients() {
+    if (this.data.operating) return;
+    const { targetClientId, name, roleCode, source } = this.data.mergeForm;
+    const trimmedName = String(name || "").trim();
+    if (!targetClientId || !trimmedName || !roleCode || !source) {
+      wx.showToast({ title: "请完善合并后的客户名称、角色和来源渠道", icon: "none" });
+      return;
+    }
+    const prepared = this.data.mergePrepared || {};
+    const removedNames = (prepared.clients || [])
+      .filter(c => c.id !== targetClientId)
+      .map(c => `“${c.name}”`)
+      .join("、");
+    wx.showModal({
+      title: "确认合并客户？",
+      content: `将把 ${removedNames} 合并至“${trimmedName}”，同步更新 ${prepared.affectedProjectCount || 0} 个项目${prepared.affectedServiceRecordCount ? `及 ${prepared.affectedServiceRecordCount} 条服务记录` : ""}，原多余客户将被归并移除，此操作不可撤销。`,
+      confirmText: "确认合并",
+      confirmColor: "#2E9F8B",
+      success: (res) => {
+        if (res.confirm) this.performMergeClients(trimmedName);
+      },
+    });
+  },
+
+  async performMergeClients(trimmedName) {
+    const prepared = this.data.mergePrepared || {};
+    const { targetClientId, roleCode, source } = this.data.mergeForm;
+    this.setData({ operating: true, loadingMessage: "正在合并客户并同步项目..." });
+    try {
+      const result = await api.mergeClients({
+        clientIds: this.data.selectedMergeIds,
+        targetClientId,
+        name: trimmedName,
+        roleCode,
+        source,
+        confirmed: true,
+        impactToken: prepared.impactToken || "",
+      });
+      this.setData({
+        mergeSheetVisible: false,
+        mergePrepared: null,
+        mergeSelectionMode: false,
+        selectedMergeIds: [],
+        operating: false,
+      });
+      await this.loadClients(true);
+      wx.showToast({
+        title: result.updatedProjects ? `已合并并同步 ${result.updatedProjects} 个项目` : "客户合并成功",
+        icon: "success",
+      });
+    } catch (error) {
+      if (error.code === 409 && error.response?.data?.clients) {
+        const fresh = error.response.data;
+        const decoratedClients = (fresh.clients || []).map(c => ({
+          ...c,
+          roleLabel: optionLabel(this.data.roleOptions, c.roleCode || c.role),
+          sourceLabel: optionLabel(this.data.sourceOptions, c.source),
+        }));
+        this.setData({
+          mergePrepared: { ...fresh, clients: decoratedClients },
+          operating: false,
+        });
+      } else {
+        this.setData({ operating: false });
+      }
+      wx.showToast({ title: error.message || "客户合并失败", icon: "none" });
+    } finally {
+      if (this.data.operating) this.setData({ operating: false });
+    }
   },
 
   onImpactVisibleChange(event) {

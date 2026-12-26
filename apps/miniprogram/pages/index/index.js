@@ -174,6 +174,9 @@ Page({
     isSuperAdmin: false,
     deleting: false,
     selectionMode: false,
+    mergeMode: false,
+    mergeClientId: "",
+    mergeClientName: "",
     selectedIds: [],
     allSelected: false,
     projectType: "",
@@ -454,6 +457,9 @@ Page({
       filterYearText: yearChipText(nextYear),
       yearPickerValue: [String(nextYear)],
       selectionMode: false,
+      mergeMode: false,
+      mergeClientId: "",
+      mergeClientName: "",
       selectedIds: [],
       allSelected: false,
     }, () => {
@@ -506,10 +512,13 @@ Page({
       statusIndex: 0,
       statusOptions,
       selectionMode: false,
+      mergeMode: false,
+      mergeClientId: "",
+      mergeClientName: "",
       selectedIds: [],
       allSelected: false,
     }, () => {
-      const typeLabels = { "": "全部项目", "normal": "常规项目", "long_term": "长期项目" };
+       const typeLabels = { "": "全部项目", "normal": "常规项目", "long_term": "长期项目" };
       this.loadProjects(true, `正在加载${typeLabels[projectType]}...`);
     });
   },
@@ -546,6 +555,9 @@ Page({
       sortText: option.value ? option.label : "排序",
       sortPickerValue: [option.value],
       selectionMode: false,
+      mergeMode: false,
+      mergeClientId: "",
+      mergeClientName: "",
       selectedIds: [],
       allSelected: false,
     }, () => {
@@ -608,8 +620,39 @@ Page({
     this.applyProjectSelection([id], true);
   },
 
+  // 进入常规项目合并为长期项目的多选模式
+  startMergeSelection() {
+    if (!this.data.isSuperAdmin || this.data.projectType !== "normal" || this.data.deleting) return;
+    this.setData({ mergeMode: true, mergeClientId: "", mergeClientName: "" }, () => {
+      this.applyProjectSelection([], true);
+      wx.showToast({ title: "请勾选同一客户的常规项目", icon: "none" });
+    });
+  },
+
+  // 判断两个项目是否属于同一客户（同时有 clientId 时按 ID，否则按客户名称兼容老数据）
+  isSameMergeClient(project, lockClientId, lockClientName) {
+    if (!lockClientId && !lockClientName) return true;
+    const itemId = String((project && project.clientId) || "").trim();
+    const itemName = String((project && project.client) || "").trim();
+    if (lockClientId && itemId) return itemId === lockClientId;
+    return Boolean(lockClientName && itemName && itemName === lockClientName);
+  },
+
   toggleProjectSelection(id) {
-    const selectedIds = this.data.selectedIds.includes(id)
+    const isSelected = this.data.selectedIds.includes(id);
+    if (this.data.mergeMode && !isSelected) {
+      const target = this.data.projects.find(item => item._id === id);
+      const targetName = target ? String(target.client || "").trim() : "";
+      if (!targetName) {
+        wx.showToast({ title: "该项目缺少客户信息，无法合并", icon: "none" });
+        return;
+      }
+      if (!this.isSameMergeClient(target, this.data.mergeClientId, this.data.mergeClientName)) {
+        wx.showToast({ title: `仅支持合并同一客户（${this.data.mergeClientName}）的常规项目`, icon: "none" });
+        return;
+      }
+    }
+    const selectedIds = isSelected
       ? this.data.selectedIds.filter(item => item !== id)
       : this.data.selectedIds.concat(id);
     this.applyProjectSelection(selectedIds, true);
@@ -624,19 +667,51 @@ Page({
   applyProjectSelection(selectedIds, selectionMode = this.data.selectionMode) {
     const selectedSet = new Set(selectedIds);
     const total = this.selectableProjectIds?.length ?? this.data.total;
+    const mergeMode = selectionMode ? this.data.mergeMode : false;
+    let mergeClientId = "";
+    let mergeClientName = "";
+    if (mergeMode && selectedIds.length) {
+      const selectedItems = this.data.projects.filter(item => selectedSet.has(item._id));
+      const withId = selectedItems.find(item => String(item.clientId || "").trim());
+      mergeClientId = withId ? String(withId.clientId).trim() : this.data.mergeClientId;
+      mergeClientName = selectedItems[0] ? String(selectedItems[0].client || "").trim() : this.data.mergeClientName;
+    }
     this.setData({
       selectionMode,
+      mergeMode,
+      mergeClientId,
+      mergeClientName,
       selectedIds,
       allSelected: total > 0 && selectedIds.length === total,
       projects: this.data.projects.map(item => ({
         ...item,
         selected: selectedSet.has(item._id),
+        mergeDisabled: Boolean(
+          mergeMode
+          && (mergeClientId || mergeClientName)
+          && !this.isSameMergeClient(item, mergeClientId, mergeClientName)
+        ),
       })),
     });
   },
 
   cancelProjectSelection() {
     this.applyProjectSelection([], false);
+  },
+
+  // 跳转到合并核对清单页，展示合并明细并二次确认
+  goToMergeReview() {
+    if (!this.data.selectedIds.length || this.data.deleting) return;
+    const selectedProjects = this.data.projects.filter(item => this.data.selectedIds.includes(item._id));
+    const clientIds = new Set(selectedProjects.map(item => String(item.clientId || "").trim()).filter(Boolean));
+    const clientNames = new Set(selectedProjects.map(item => String(item.client || "").trim()).filter(Boolean));
+    if (clientIds.size > 1 || clientNames.size > 1) {
+      wx.showToast({ title: "仅支持合并同一客户的常规项目", icon: "none" });
+      return;
+    }
+    const ids = this.data.selectedIds.join(",");
+    this.applyProjectSelection([], false);
+    wx.navigateTo({ url: `/pages/project-merge/index?ids=${encodeURIComponent(ids)}` });
   },
 
   async toggleSelectAllProjects() {
@@ -735,10 +810,19 @@ Page({
         ...(sortOption.sortBy ? { sortBy: sortOption.sortBy, sortOrder: sortOption.sortOrder } : {}),
       });
       const selectedSet = new Set(this.data.selectedIds);
-      const incoming = (result.list || []).map(item => ({
-        ...decorateProject(item),
-        selected: selectedSet.has(item._id),
-      }));
+      const { mergeMode, mergeClientId, mergeClientName } = this.data;
+      const incoming = (result.list || []).map(item => {
+        const decorated = decorateProject(item);
+        return {
+          ...decorated,
+          selected: selectedSet.has(item._id),
+          mergeDisabled: Boolean(
+            mergeMode
+            && (mergeClientId || mergeClientName)
+            && !this.isSameMergeClient(decorated, mergeClientId, mergeClientName)
+          ),
+        };
+      });
       if (requestId !== this.projectRequestId) return;
       if (reset) this.selectableProjectIds = result.selectableProjectIds;
       this.setData({

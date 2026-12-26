@@ -1011,6 +1011,29 @@ page {
   color: #74777f;
 }
 
+.record-media-section {
+  margin-top: 18rpx;
+  padding-top: 16rpx;
+  border-top: 2rpx dashed #e1e9f8;
+}
+
+.record-media-label {
+  margin-bottom: 12rpx;
+  color: #5b6472;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.completion-media-label {
+  color: #187a68;
+}
+
+.record-media-section .record-voucher-grid {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
 .record-voucher-grid {
   display: flex;
   flex-wrap: wrap;
@@ -1093,6 +1116,29 @@ page {
 
 .cost-tag-remark {
   color: #74777f;
+}
+
+.record-media-section {
+  margin-top: 18rpx;
+  padding-top: 16rpx;
+  border-top: 2rpx dashed #e1e9f8;
+}
+
+.record-media-label {
+  margin-bottom: 12rpx;
+  color: #5b6472;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.completion-media-label {
+  color: #187a68;
+}
+
+.record-media-section .record-voucher-grid {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
 }
 
 .record-voucher-grid {

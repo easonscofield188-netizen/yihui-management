@@ -191,9 +191,22 @@
             </view>
 
             <!-- 统一凭证与图片附件回显 -->
-            <view class="record-voucher-grid" wx:if="{{item.voucherUrls && item.voucherUrls.length}}">
-              <view class="record-voucher-thumb" wx:for="{{item.voucherUrls}}" wx:for-item="vUrl" wx:key="*this" catchtap="previewVoucherThumbnail" data-url="{{vUrl}}" data-urls="{{item.voucherUrls}}">
-                <image class="voucher-img" src="{{vUrl}}" mode="aspectFill" />
+            <view class="record-media-section" wx:if="{{item.voucherUrls && item.voucherUrls.length}}">
+              <view class="record-media-label">发票凭证（{{item.voucherUrls.length}}）</view>
+              <view class="record-voucher-grid">
+                <view class="record-voucher-thumb" wx:for="{{item.voucherUrls}}" wx:for-item="vUrl" wx:key="*this" catchtap="previewVoucherThumbnail" data-url="{{vUrl}}" data-urls="{{item.voucherUrls}}">
+                  <image class="voucher-img" src="{{vUrl}}" mode="aspectFill" />
+                </view>
+              </view>
+            </view>
+
+            <!-- 服务记录完工图单独展示（常用于常规项目合并保留的完工图） -->
+            <view class="record-media-section" wx:if="{{item.completionImageUrls && item.completionImageUrls.length}}">
+              <view class="record-media-label completion-media-label">完工图（{{item.completionImageUrls.length}}）</view>
+              <view class="record-voucher-grid">
+                <view class="record-voucher-thumb" wx:for="{{item.completionImageUrls}}" wx:for-item="cUrl" wx:key="*this" catchtap="previewVoucherThumbnail" data-url="{{cUrl}}" data-urls="{{item.completionImageUrls}}">
+                  <image class="voucher-img" src="{{cUrl}}" mode="aspectFill" />
+                </view>
               </view>
             </view>
           </view>

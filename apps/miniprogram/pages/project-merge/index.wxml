@@ -1,0 +1,205 @@
+<!-- 常规项目合并为长期项目核对页：合并方式、名称确认、财务汇总及逐条待合并明细清单 -->
+<view class="merge-page">
+  <view class="merge-nav" style="height: {{navHeight}}px; padding-top: {{statusBarHeight}}px;">
+    <view class="nav-back" bindtap="goBack">
+      <t-icon name="chevron-left" size="48rpx" color="#002045" />
+    </view>
+    <view class="nav-title">核对合并数据</view>
+  </view>
+  <view class="merge-nav-placeholder" style="height: {{navHeight}}px;"></view>
+
+  <view class="error-state" wx:if="{{!loading && errorMessage}}">
+    <t-icon name="error-circle" size="88rpx" color="#dc2626" />
+    <view class="error-title">无法生成合并预览</view>
+    <view class="error-desc">{{errorMessage}}</view>
+    <view class="error-btn" bindtap="goBack">返回项目列表</view>
+  </view>
+
+  <view class="merge-body" wx:elif="{{!loading && combinedSummary}}">
+    <!-- 1. 合并目标与命名设置 -->
+    <view class="section-card">
+      <view class="section-head">
+        <view class="section-title">
+          <t-icon name="repeat" size="34rpx" color="#2E9F8B" />
+          <text>合并目标设置</text>
+        </view>
+        <view class="client-pill">原客户：{{sourceClient.name}}</view>
+      </view>
+
+      <!-- 当该客户已有活跃长期项目时，提供“并入已有”或“新建”切换 -->
+      <view class="mode-switch" wx:if="{{existingLongTermProjects.length}}">
+        <view
+          class="mode-tab {{mode === MERGE_MODE.MERGE_INTO_EXISTING ? 'active' : ''}}"
+          data-mode="{{MERGE_MODE.MERGE_INTO_EXISTING}}"
+          bindtap="onModeTap"
+        >并入已有长期项目</view>
+        <view
+          class="mode-tab {{mode === MERGE_MODE.CREATE_NEW ? 'active' : ''}} {{!canCreateNew ? 'disabled' : ''}}"
+          data-mode="{{MERGE_MODE.CREATE_NEW}}"
+          bindtap="onModeTap"
+        >新建长期项目</view>
+      </view>
+
+      <!-- 已有长期项目选择列表 -->
+      <view class="existing-list" wx:if="{{mode === MERGE_MODE.MERGE_INTO_EXISTING && existingLongTermProjects.length}}">
+        <view class="field-label">选择要并入的长期项目</view>
+        <view
+          wx:for="{{existingLongTermProjects}}"
+          wx:key="id"
+          class="existing-item {{targetProjectId === item.id ? 'active' : ''}}"
+          data-id="{{item.id}}"
+          bindtap="onTargetProjectTap"
+        >
+          <view class="existing-item-main">
+            <view class="existing-item-name">{{item.name}}</view>
+            <view class="existing-item-sub">已有 {{item.serviceRecordsCount}} 条记录 · 累计应收 ¥{{item.amountText}}</view>
+          </view>
+          <t-icon
+            name="{{targetProjectId === item.id ? 'check-circle-filled' : 'circle'}}"
+            size="38rpx"
+            color="{{targetProjectId === item.id ? '#2E9F8B' : '#cbd5e1'}}"
+          />
+        </view>
+      </view>
+
+      <!-- 目标长期项目名称（对应大标题/客户名称） -->
+      <view class="field-block">
+        <view class="field-label-row">
+          <text class="field-label">长期项目名称（客户名称）</text>
+          <text class="restore-link" wx:if="{{isRenamed}}" bindtap="restoreOriginalName">恢复原客户名</text>
+        </view>
+        <view class="name-input-shell {{isRenamed ? 'renamed' : ''}}">
+          <t-input
+            t-class="name-input"
+            borderless
+            value="{{targetName}}"
+            placeholder="请输入合并后的长期项目名称"
+            maxlength="80"
+            bindchange="onTargetNameChange"
+          />
+        </view>
+        <view class="rename-warn" wx:if="{{isRenamed}}">
+          <t-icon name="info-circle-filled" size="26rpx" color="#dc2626" />
+          <text>已与原客户名「{{sourceClient.name}}」不一致，点击确认合并后将提示确认修改客户名并同步写入客户表。</text>
+        </view>
+      </view>
+    </view>
+
+    <!-- 2. 合并后财务总览预览 -->
+    <view class="summary-card">
+      <view class="summary-head">
+        <view class="summary-title">合并后财务汇总预览</view>
+        <view class="summary-count-badge">
+          <text wx:if="{{mode === MERGE_MODE.MERGE_INTO_EXISTING}}">原 {{combinedSummary.existingCount}} + 新增 {{combinedSummary.addedCount}} = {{combinedSummary.count}} 条</text>
+          <text wx:else>共 {{combinedSummary.count}} 条服务记录</text>
+        </view>
+      </view>
+      <view class="summary-main-row">
+        <text class="summary-main-label">累计订单金额</text>
+        <text class="summary-main-value">¥{{combinedSummary.totalAmountText}}</text>
+      </view>
+      <view class="summary-grid">
+        <view class="summary-cell">
+          <text class="cell-label">已收金额</text>
+          <text class="cell-value">¥{{combinedSummary.receivedText}}</text>
+        </view>
+        <view class="summary-cell">
+          <text class="cell-label">待收金额</text>
+          <text class="cell-value warn">¥{{combinedSummary.unreceivedText}}</text>
+        </view>
+        <view class="summary-cell">
+          <text class="cell-label">累计成本</text>
+          <text class="cell-value">¥{{combinedSummary.totalCostText}}</text>
+        </view>
+        <view class="summary-cell">
+          <text class="cell-label">累计利润（{{combinedSummary.profitRateText}}）</text>
+          <text class="cell-value {{combinedSummary.profitPositive ? 'profit' : 'warn'}}">¥{{combinedSummary.profitText}}</text>
+        </view>
+      </view>
+      <view class="summary-assets-row">
+        <text>本次迁入附件：凭证 {{combinedSummary.totalVouchers}} 张 · 完工图 {{combinedSummary.totalCompletionImages}} 张</text>
+        <text wx:if="{{combinedSummary.totalRelatedDocs}}"> · 关联单据 {{combinedSummary.totalRelatedDocs}} 份</text>
+      </view>
+      <view class="unpaid-cost-alert" wx:if="{{combinedSummary.unpaidCost > 0}}">
+        <t-icon name="error-circle" size="26rpx" color="#b45309" />
+        <text>含未付成本 ¥{{combinedSummary.unpaidCostText}}，合并后将完整保留待付状态。</text>
+      </view>
+    </view>
+
+    <!-- 3. 逐条待合并常规项目明细清单 -->
+    <view class="list-section">
+      <view class="list-section-head">
+        <text class="list-section-title">待合并明细核对清单（{{items.length}} 条）</text>
+        <text class="list-section-tip">按交付日期从晚到早</text>
+      </view>
+
+      <view class="merge-item-card" wx:for="{{items}}" wx:key="id">
+        <view class="item-top-row">
+          <view class="item-date-wrap">
+            <text class="item-index">#{{index + 1}}</text>
+            <t-icon name="calendar" size="26rpx" color="#2E9F8B" />
+            <text class="item-date">{{item.serviceDate}}</text>
+            <text class="item-status">{{item.statusLabel}}</text>
+          </view>
+          <view class="item-remove-btn" data-id="{{item.id}}" bindtap="removeItem">
+            <t-icon name="close-circle" size="28rpx" color="#94a3b8" />
+            <text>移除</text>
+          </view>
+        </view>
+
+        <view class="item-name">{{item.content}}</view>
+
+        <view class="item-fin-grid">
+          <view class="item-fin-col">
+            <text class="item-fin-label">订单金额</text>
+            <text class="item-fin-val">¥{{item.amountText}}</text>
+          </view>
+          <view class="item-fin-col">
+            <text class="item-fin-label">待收金额</text>
+            <text class="item-fin-val {{item.unreceivedAmount > 0 ? 'warn' : ''}}">¥{{item.unreceivedText}}</text>
+          </view>
+          <view class="item-fin-col">
+            <text class="item-fin-label">项目成本</text>
+            <text class="item-fin-val">¥{{item.costText}}</text>
+          </view>
+          <view class="item-fin-col">
+            <text class="item-fin-label">项目利润</text>
+            <text class="item-fin-val {{item.profitPositive ? 'profit' : 'warn'}}">¥{{item.profitText}}</text>
+          </view>
+        </view>
+
+        <view class="item-unpaid-note" wx:if="{{item.unpaidCostAmount > 0}}">
+          未付成本 ¥{{item.unpaidCostText}}（保留待付状态）
+        </view>
+
+        <view class="item-assets-tags" wx:if="{{item.hasAssets || item.costsCount}}">
+          <text class="asset-tag" wx:if="{{item.costsCount}}">支出明细 {{item.costsCount}} 笔</text>
+          <text class="asset-tag" wx:if="{{item.voucherCount}}">凭证 {{item.voucherCount}} 张</text>
+          <text class="asset-tag completion" wx:if="{{item.completionImageCount}}">完工图 {{item.completionImageCount}} 张</text>
+          <text class="asset-tag" wx:if="{{item.contractCount}}">合同 {{item.contractCount}} 份</text>
+          <text class="asset-tag" wx:if="{{item.previewCount}}">预览图 {{item.previewCount}} 张</text>
+          <text class="asset-tag" wx:if="{{item.caseCount}}">案例 {{item.caseCount}} 个</text>
+          <text class="asset-tag" wx:if="{{item.quotationCount}}">报价 {{item.quotationCount}} 份</text>
+        </view>
+      </view>
+    </view>
+
+    <view class="risk-banner">
+      <t-icon name="error-circle" size="30rpx" color="#dc2626" />
+      <text>请仔细核对以上每条记录的日期、金额与附件信息。确认合并后，原常规项目将转为该长期项目的服务记录，此操作不可撤销。</text>
+    </view>
+    <view class="bottom-safe"></view>
+  </view>
+
+  <!-- 底部固定确认栏（遵循加载规范：按钮不含内部 loading，采用禁用态 + 全局居中 Loading 遮罩） -->
+  <view class="footer-bar" wx:if="{{!loading && !errorMessage && combinedSummary}}">
+    <t-button
+      t-class="confirm-merge-btn"
+      theme="primary"
+      block
+      disabled="{{submitting || !items.length}}"
+      content="{{mode === MERGE_MODE.MERGE_INTO_EXISTING ? '核对无误，确认并入长期项目' : '核对无误，确认合并为长期项目'}}"
+      bindtap="onConfirmMergeTap"
+    />
+  </view>
+</view>

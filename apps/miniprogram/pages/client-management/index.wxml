@@ -1,3 +1,4 @@
+<!-- 客户管理页面：支持客户搜索筛选、编辑同步、安全删除以及多客户合并 -->
 <view class="client-page">
   <view class="page-nav" style="height: {{navHeight}}px; padding-top: {{statusBarHeight}}px;">
     <view class="nav-back" bindtap="goBack"><t-icon name="chevron-left" size="48rpx" color="#2A9A87" /></view>
@@ -21,15 +22,41 @@
     </view>
   </view>
 
-  <view class="summary-row">
-    <text>客户列表</text>
-    <text class="summary-count">共 {{total}} 位</text>
+  <view class="summary-row" wx:if="{{!mergeSelectionMode}}">
+    <view class="summary-left">
+      <text>客户列表</text>
+      <text class="summary-count">共 {{total}} 位</text>
+    </view>
+    <view class="merge-entry-btn" wx:if="{{total >= 2}}" bindtap="enterMergeSelectionMode">
+      <t-icon name="swap" size="26rpx" color="#187a68" />
+      <text>合并客户</text>
+    </view>
+  </view>
+
+  <!-- 多选合并操作栏 -->
+  <view class="merge-toolbar" wx:else>
+    <view class="merge-toolbar-cancel" bindtap="exitMergeSelectionMode">取消</view>
+    <view class="merge-toolbar-count">已选 {{selectedMergeIds.length}} 位客户</view>
+    <view class="merge-toolbar-next {{selectedMergeIds.length >= 2 ? '' : 'disabled'}}" bindtap="openMergeSheet">下一步合并</view>
   </view>
 
   <view class="client-list">
-    <view class="client-card {{item.cardToneClass}}" wx:for="{{clients}}" wx:key="id">
+    <view
+      class="client-card {{item.cardToneClass}} {{mergeSelectionMode ? 'merge-selectable' : ''}} {{item.mergeSelected ? 'merge-selected' : ''}}"
+      wx:for="{{clients}}"
+      wx:key="id"
+      data-id="{{item.id}}"
+      bindtap="onClientCardTap"
+    >
       <view class="card-highlight"></view>
       <view class="card-head">
+        <view class="merge-check" wx:if="{{mergeSelectionMode}}">
+          <t-icon
+            name="{{item.mergeSelected ? 'check-circle-filled' : 'circle'}}"
+            size="40rpx"
+            color="{{item.mergeSelected ? '#2A9A87' : '#b8c4d0'}}"
+          />
+        </view>
         <view class="client-avatar">{{item.avatarText}}</view>
         <view class="client-main">
           <view class="client-name">{{item.name}}</view>
@@ -51,7 +78,7 @@
         <t-icon name="link" size="28rpx" color="#536784" />
         <text>{{item.referencePreview[0].name}}{{item.referenceCount > 1 ? ' 等 ' + item.referenceCount + ' 个项目' : ''}}</text>
       </view>
-      <view class="card-actions">
+      <view class="card-actions" wx:if="{{!mergeSelectionMode}}">
         <view class="action-button edit" data-id="{{item.id}}" bindtap="editClient"><t-icon name="edit-1" size="30rpx" color="#187a68" /><text>编辑</text></view>
         <view class="action-button delete {{item.referenceCount ? 'blocked' : ''}}" data-id="{{item.id}}" bindtap="requestDeleteClient"><t-icon name="delete" size="30rpx" color="{{item.referenceCount ? '#989fa6' : '#ba1a1a'}}" /><text>删除</text></view>
       </view>
@@ -122,7 +149,96 @@
     </view>
   </t-popup>
 
-  <t-picker visible="{{pickerVisible}}" value="{{pickerValue}}" title="{{pickerTitle}}" confirm-btn="确定" cancel-btn="取消" bindconfirm="onPickerConfirm" bindcancel="closePicker" bindclose="closePicker">
+  <!-- 客户合并配置与受影响项目核对弹窗 -->
+  <t-popup visible="{{mergeSheetVisible}}" placement="bottom" bindvisible-change="onMergeSheetVisibleChange">
+    <view class="merge-sheet" wx:if="{{mergePrepared}}">
+      <view class="sheet-handle"></view>
+      <view class="editor-head">
+        <view class="sheet-title">合并客户（{{mergePrepared.clients.length}} 位）</view>
+        <t-icon name="close" size="40rpx" color="#74777f" bindtap="closeMergeSheet" />
+      </view>
+
+      <scroll-view class="merge-sheet-scroll" scroll-y>
+        <view class="sync-banner">
+          <t-icon name="info-circle-filled" size="30rpx" color="#2A9A87" />
+          <text>合并后将同步更新 {{mergePrepared.affectedProjectCount}} 个项目{{mergePrepared.affectedServiceRecordCount ? '及 ' + mergePrepared.affectedServiceRecordCount + ' 条服务记录' : ''}}，其余旧客户将被归并移除。</text>
+        </view>
+
+        <!-- 1. 选择其中一个客户作为主客户（自动带出名称、角色与渠道） -->
+        <view class="form-field">
+          <view class="field-label">选择保留的主客户（可直接沿用该客户信息）</view>
+          <view class="merge-client-options">
+            <view
+              wx:for="{{mergePrepared.clients}}"
+              wx:key="id"
+              class="merge-client-option {{mergeForm.targetClientId === item.id ? 'active' : ''}}"
+              data-id="{{item.id}}"
+              bindtap="selectMergeTargetClient"
+            >
+              <view class="merge-option-main">
+                <view class="merge-option-name">{{item.name}}</view>
+                <view class="merge-option-meta">{{item.roleLabel}} · {{item.sourceLabel}} · 引用 {{item.projectCount}} 个项目</view>
+              </view>
+              <t-icon
+                name="{{mergeForm.targetClientId === item.id ? 'check-circle-filled' : 'circle'}}"
+                size="36rpx"
+                color="{{mergeForm.targetClientId === item.id ? '#2A9A87' : '#cbd5e1'}}"
+              />
+            </view>
+          </view>
+        </view>
+
+        <!-- 2. 支持重新定义合并后的客户名称、角色、来源渠道 -->
+        <view class="form-field">
+          <view class="field-label-between">
+            <text class="field-label">合并后的客户名称（可直接改名）</text>
+            <text class="field-reset-link" wx:if="{{mergeNameCustomized}}" bindtap="resetMergeNameToTarget">恢复所选客户名</text>
+          </view>
+          <view class="field-input">
+            <input value="{{mergeForm.name}}" maxlength="120" placeholder="可直接使用所选客户名或输入新名称" bindinput="onMergeNameInput" />
+          </view>
+        </view>
+
+        <view class="merge-two-col">
+          <view class="form-field">
+            <view class="field-label">客户角色</view>
+            <view class="field-input select" data-scope="merge" data-field="roleCode" bindtap="openEditPicker">
+              <text class="select-text">{{mergeRoleLabel || '请选择'}}</text>
+              <t-icon name="chevron-down" size="30rpx" color="#74777f" />
+            </view>
+          </view>
+          <view class="form-field">
+            <view class="field-label">来源渠道</view>
+            <view class="field-input select" data-scope="merge" data-field="source" bindtap="openEditPicker">
+              <text class="select-text">{{mergeSourceLabel || '请选择'}}</text>
+              <t-icon name="chevron-down" size="30rpx" color="#74777f" />
+            </view>
+          </view>
+        </view>
+
+        <!-- 3. 受影响项目核对列表 -->
+        <view class="form-field" wx:if="{{mergePrepared.affectedProjects.length}}">
+          <view class="field-label">将同步更新的项目（共 {{mergePrepared.affectedProjectCount}} 个）</view>
+          <view class="merge-project-list">
+            <view class="project-reference" wx:for="{{mergePrepared.affectedProjects}}" wx:key="id">
+              <view class="reference-index">{{index + 1}}</view>
+              <view class="reference-main">
+                <view class="reference-name">{{item.name}}</view>
+                <view class="reference-code">原客户：{{item.clientName || '未填写'}}{{item.projectCode ? ' · ' + item.projectCode : ''}}</view>
+              </view>
+            </view>
+          </view>
+        </view>
+      </scroll-view>
+
+      <view class="editor-actions">
+        <view class="sheet-button secondary" bindtap="closeMergeSheet">取消</view>
+        <view class="sheet-button primary" bindtap="confirmMergeClients">确认合并</view>
+      </view>
+    </view>
+  </t-popup>
+
+  <t-picker visible="{{pickerVisible}}" value="{{pickerValue}}" title="{{pickerTitle}}" confirm-btn="确定" cancel-btn="取消" popup-props="{{ { zIndex: 13000, overlayProps: { zIndex: 12500 } } }}" bindconfirm="onPickerConfirm" bindcancel="closePicker" bindclose="closePicker">
     <t-picker-item options="{{pickerOptions}}" />
   </t-picker>
 

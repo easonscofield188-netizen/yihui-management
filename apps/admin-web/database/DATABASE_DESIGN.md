@@ -260,6 +260,26 @@
 | 15 | `company_expenses` | 公司运营支出记录表（含分摊与一次性） | `expenseMonth`, `category`, `expenseDate` |
 | 16 | `company_expense_rules` | 固定支出自动分摊规则表 | `status`, `startMonth`, `endMonth` |
 | 17 | `order_write_locks` | 单据保存时临时占用相同的交付日期、订单金额和成本合计，防止并发重复提交 | 内置 `_id` 唯一索引 |
+| 18 | `project_service_records` | 长期项目及鲜花绿植账本的服务履约与收支流水表 | `projectId` + `serviceDate`（普通非唯一索引） |
+
+### 长期项目合并与服务流水扩展字段（`projects` / `project_service_records` / `clients`）
+
+- **`clients` 合并留痕字段**：
+  - `mergedFromClientIds` (array\<string\>, optional): 合并后保留的主客户记录被合并来源客户 ID 列表。
+  - `mergedIntoClientId` (string, optional): 被合并软删除（`status: 'deleted'`）的旧客户指向目标主客户 ID。
+- **`projects` 扩展字段**：
+  - `mergedFromProjectIds` (array\<string\>): 由多个常规项目合并/并入生成时记录的原常规项目 ID 列表，用于审计留痕。
+- **`project_service_records` 核心字段**：
+  - `projectId` (string): 所属长期项目或鲜花绿植账本 ID。
+  - `sourceProjectId` (string, optional): 若由常规项目合并转化而来，记录原常规项目 ID。
+  - `dataScope` (string): 数据域（`REAL` / `DEMO`）。
+  - `serviceDate` (string): 服务/交付日期（`YYYY-MM-DD`）。
+  - `scene` (string) / `content` (string): 服务场景编码与展示内容。
+  - `clientId` / `clientName` / `clientPhone` / `clientCompany` (string): 服务客户信息快照。
+  - `costs` (array): 本次成本明细（`category`, `categoryCode`, `categoryLabel`, `amount`, `remark`, `voucherFileIds`, `settled`）。
+  - `costAmount` / `receivableAmount` / `receivedAmount` / `unreceivedAmount` (number) 与 `isSettled` (boolean): 本次收支财务字段。
+  - `voucherFileIds` (array\<string\>): 发票凭证云文件 ID 列表。
+  - `completionImageFileIds` (array\<string\>, optional): 服务记录独立完工图云文件 ID 列表（常用于常规项目合并保留的完工图，在项目详情页时间轴单独展示）。
 
 ### 单据写入锁（`order_write_locks`）
 

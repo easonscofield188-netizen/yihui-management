@@ -298,6 +298,14 @@ function deleteProjects(ids) {
   return callFunction("projectService", "deleteBatch", { ids });
 }
 
+function previewMergeNormalToLongTerm(projectIds) {
+  return callFunction("projectService", "previewMergeNormalToLongTerm", { projectIds });
+}
+
+function mergeNormalToLongTerm(data) {
+  return callFunction("projectService", "mergeNormalToLongTerm", data);
+}
+
 function listFinancialProjects(params) {
   return callFunction("projectService", "financialList", params).then(normalizeProjectList);
 }
@@ -320,6 +328,14 @@ function updateClient(data) {
 
 function deleteClient(id) {
   return callFunction("clientsService", "deleteClient", { id });
+}
+
+function prepareMergeClients(clientIds) {
+  return callFunction("clientsService", "prepareMerge", { clientIds });
+}
+
+function mergeClients(data) {
+  return callFunction("clientsService", "mergeClients", data);
 }
 
 // 只处理后端明确返回的重复单据，保留当前表单，便于查看后返回修改。
@@ -704,6 +720,8 @@ module.exports = {
   listProjectQuotations,
   parseProjectQuotationExcel,
   prepareClientUpdate,
+  prepareMergeClients,
+  mergeClients,
   prepareProjectQuotationShare,
   listNotificationIds,
   listNotifications,
@@ -711,6 +729,8 @@ module.exports = {
   logout,
   markAllNotificationsRead,
   mergeExpense,
+  previewMergeNormalToLongTerm,
+  mergeNormalToLongTerm,
   saveWechatSubscription,
   saveCategoryReviewSubscription,
   setProjectCaseCover,

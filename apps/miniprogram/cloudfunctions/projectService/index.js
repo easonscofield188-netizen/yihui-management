@@ -43,7 +43,8 @@ const ADMIN_ROLES = new Set(['ADMIN_SUPER', 'ADMIN_COM', 'ADMIN']);
 const REVIEW_FORBIDDEN_ACTIONS = new Set([
   'create', 'createProject', 'update', 'quickRecord', 'addServiceRecord',
   'updateServiceRecord', 'deleteServiceRecord', 'delete', 'deleteBatch',
-  'syncFinancials', 'syncHistoryFinancials'
+  'syncFinancials', 'syncHistoryFinancials',
+  'previewMergeNormalToLongTerm', 'mergeNormalToLongTerm'
 ]);
 
 function buildAccessContext(user) {
@@ -609,11 +610,19 @@ async function recalculateLongTermProjectFinancials(projectId) {
   const records = await fetchAllRecords({ projectId, dataScope: recordScope });
   
   let totalRecordsCostCents = 0;
+  let totalRecordsPaidCostCents = 0;
   let totalRecordsReceivableCents = 0;
   let totalRecordsReceivedCents = 0;
   
   records.forEach(r => {
-    totalRecordsCostCents += moneyToCents(r.costAmount || 0);
+    const recordCostCents = moneyToCents(r.costAmount || 0);
+    const costs = Array.isArray(r.costs) ? r.costs : [];
+    // 按每笔成本的 settled 汇总已付成本，保证未付成本在合并与统计中不丢失
+    const recordPaidCostCents = costs.length
+      ? costs.reduce((sum, c) => (normalizeCostSettled(c.settled, true) ? sum + moneyToCents(c.amount || 0) : sum), 0)
+      : recordCostCents;
+    totalRecordsCostCents += recordCostCents;
+    totalRecordsPaidCostCents += recordPaidCostCents;
     totalRecordsReceivableCents += moneyToCents(r.receivableAmount || 0);
     totalRecordsReceivedCents += moneyToCents(r.receivedAmount || 0);
   });
@@ -633,7 +642,7 @@ async function recalculateLongTermProjectFinancials(projectId) {
     receivedAmount: centsToMoney(receivedAmountCents),
     unreceivedAmount: centsToMoney(unreceivedAmountCents),
     payableAmount: centsToMoney(costAmountCents),
-    paidAmount: centsToMoney(costAmountCents),
+    paidAmount: centsToMoney(totalRecordsPaidCostCents),
     costAmount: centsToMoney(costAmountCents),
     profitAmount: centsToMoney(profitAmountCents),
     profitRate,
@@ -1028,6 +1037,9 @@ async function listServiceRecords(params, access) {
       scene: cleanScene,
       content: cleanContent,
       voucherFileIds: unifiedVouchers,
+      completionImageFileIds: Array.isArray(item.completionImageFileIds)
+        ? item.completionImageFileIds.filter(Boolean)
+        : [],
       profitRate: recordProfitRate
     };
   });
@@ -1258,6 +1270,12 @@ exports.main = async (event, context) => {
       case 'deleteBatch':
         if (auth.user.role !== ADMIN_SUPER_ROLE) return forbidden();
         return await deleteProjects(data, auth.user);
+      case 'previewMergeNormalToLongTerm':
+        if (auth.user.role !== ADMIN_SUPER_ROLE) return forbidden();
+        return await previewMergeNormalToLongTerm(data, access);
+      case 'mergeNormalToLongTerm':
+        if (auth.user.role !== ADMIN_SUPER_ROLE) return forbidden();
+        return await mergeNormalToLongTerm(data, auth.user, access);
       case 'syncFinancials':
         if (!WRITE_ROLES.has(auth.user.role)) return forbidden();
         return await syncFinancials(data);
@@ -1687,6 +1705,736 @@ async function deleteProjects(params, currentUser) {
   } catch (err) {
     console.error('批量删除项目失败:', err);
     return { code: 500, message: `删除失败：${err.message || '未知错误'}`, error: err.message };
+  }
+}
+
+const MERGE_MODE = Object.freeze({
+  CREATE_NEW: 'create_new',
+  MERGE_INTO_EXISTING: 'merge_into_existing'
+});
+const MERGE_REBIND_COLLECTIONS = [
+  'project_contracts',
+  'project_previews',
+  'project_cases',
+  'project_quotations',
+  PROJECT_CHANGE_EVENT_COLLECTION,
+  NOTIFICATION_COLLECTION
+];
+
+/**
+ * 校验并整理待合并的常规项目：确保均为同一客户、同数据域的常规项目，并汇总每单成本与日期
+ * @param {Array<string>} rawIds 前端传入的项目 ID 列表
+ * @param {Object} access 当前用户数据域上下文
+ * @returns {Promise<Object>} 校验结果（含 sourceClient、projects、existingLongTermProjects 或 error）
+ */
+async function validateMergeSourceProjects(rawIds, access) {
+  const projectIds = Array.from(new Set(
+    (Array.isArray(rawIds) ? rawIds : [])
+      .map(id => String(id || '').trim().slice(0, 80))
+      .filter(Boolean)
+  ));
+  if (!projectIds.length) {
+    return { error: { code: 400, message: '请选择需要合并的常规项目' } };
+  }
+  if (projectIds.length > 100) {
+    return { error: { code: 400, message: '单次最多合并 100 个常规项目' } };
+  }
+
+  const fetchedProjects = await getRecordsByValues('projects', '_id', projectIds);
+  const scopedProjects = fetchedProjects.filter(p => (p.dataScope || DATA_SCOPE.REAL) === access.dataScope);
+  if (scopedProjects.length !== projectIds.length) {
+    return { error: { code: 404, message: '部分所选项目不存在、已删除或无权访问，请刷新列表后重试' } };
+  }
+
+  const invalidType = scopedProjects.find(p => isRecurringOverviewProject(p) || p.type === 'historical');
+  if (invalidType) {
+    return { error: { code: 400, message: `项目“${invalidType.name || invalidType._id}”不是常规项目，仅支持合并常规项目` } };
+  }
+
+  // 同客户强校验：优先校验 clientId 一致，其次校验客户名称一致
+  const clientIds = new Set(scopedProjects.map(p => String(p.clientId || '').trim()).filter(Boolean));
+  const clientNames = new Set(scopedProjects.map(p => String(p.client || '').trim()).filter(Boolean));
+  if (clientIds.size > 1 || clientNames.size > 1) {
+    return { error: { code: 400, message: '仅支持合并同一客户的常规项目，请检查所选项目的客户名称' } };
+  }
+  const sourceClientId = Array.from(clientIds)[0] || '';
+  const sourceClientName = Array.from(clientNames)[0] || '';
+  if (!sourceClientName) {
+    return { error: { code: 400, message: '所选项目缺少客户名称，请先补全客户信息后再合并' } };
+  }
+
+  // 查询该客户名下已有的活跃长期项目（支持直接并入）
+  const allLongTerm = await fetchAllRecords({ dataScope: access.dataScope, type: 'long_term' }, null, 'projects');
+  const existingLongTermProjects = allLongTerm
+    .filter(p => p.status !== 'terminated')
+    .filter(p => {
+      const pClientId = String(p.clientId || '').trim();
+      const pClientName = String(p.client || '').trim();
+      if (sourceClientId && pClientId) return pClientId === sourceClientId;
+      return pClientName === sourceClientName;
+    })
+    .map(p => {
+      const enriched = enrichProjectFinancials(p);
+      const costCents = moneyToCents(enriched.payableAmount || enriched.costAmount || 0);
+      const paidCents = moneyToCents(enriched.paidAmount !== undefined ? enriched.paidAmount : costCents);
+      return {
+        id: enriched._id,
+        name: enriched.name || enriched.client || sourceClientName,
+        client: enriched.client || sourceClientName,
+        clientId: enriched.clientId || '',
+        status: enriched.status || 'in_cooperation',
+        serviceRecordsCount: Number(enriched.serviceRecordsCount) || 0,
+        amount: Number(enriched.amount) || 0,
+        receivedAmount: Number(enriched.receivedAmount) || 0,
+        unreceivedAmount: Number(enriched.unreceivedAmount) || 0,
+        costAmount: centsToMoney(costCents),
+        paidAmount: centsToMoney(paidCents),
+        unpaidCostAmount: centsToMoney(Math.max(0, costCents - paidCents)),
+        profitAmount: Number(enriched.profitAmount) || 0,
+        profitRate: Number(enriched.profitRate) || 0
+      };
+    });
+
+  const sampleProject = scopedProjects.find(p => p.clientId) || scopedProjects[0];
+  return {
+    projectIds,
+    projects: scopedProjects,
+    existingLongTermProjects,
+    sourceClient: {
+      clientId: sourceClientId,
+      name: sourceClientName,
+      role: String(sampleProject.role || sampleProject.clientRole || '').trim(),
+      source: String(sampleProject.source || sampleProject.clientSource || '').trim()
+    }
+  };
+}
+
+/**
+ * 将单个常规项目转换为待写入的服务记录数据结构（含成本字段映射、凭证与完工图分离保留）
+ * @param {Object} project 常规项目文档
+ * @param {Array<string>} voucherFileIds 从 project_vouchers 提取的凭证 fileId 列表
+ * @returns {Object} 转换后的财务与服务记录明细
+ */
+function buildConvertedServiceRecord(project, voucherFileIds) {
+  const rawCosts = [];
+  if (Array.isArray(project.costs)) rawCosts.push(...project.costs);
+  if (Array.isArray(project.subProjects)) {
+    project.subProjects.forEach((sp) => {
+      if (Array.isArray(sp.costs)) rawCosts.push(...sp.costs);
+    });
+  }
+  const normalizedCosts = rawCosts.map((c, idx) => {
+    const cat = normalizeCostCategory(c);
+    const supplierText = normalizeSupplier(c.supplier);
+    const remark = String(c.remark || (supplierText !== '无' ? supplierText : '') || '').trim();
+    return {
+      id: c.id || `cost-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      category: cat.categoryLabel,
+      categoryCode: cat.categoryCode,
+      categoryLabel: cat.categoryLabel,
+      amount: Number(c.amount) || 0,
+      remark,
+      voucherFileIds: Array.isArray(c.voucherFileIds) ? c.voucherFileIds.filter(Boolean) : [],
+      settled: normalizeCostSettled(c.isSettled !== undefined ? c.isSettled : c.settled, true)
+    };
+  });
+
+  const financials = calculateFinancials(
+    project.amount,
+    project.receivedAmount,
+    project.costs,
+    project.subProjects
+  );
+  const receivableCents = moneyToCents(project.amount || 0);
+  const receivedCents = moneyToCents(project.receivedAmount || 0);
+  const unreceivedCents = Math.max(0, receivableCents - receivedCents);
+  const costCents = moneyToCents(financials.payableAmount || 0);
+  const paidCostCents = moneyToCents(financials.paidAmount || 0);
+  const unpaidCostCents = Math.max(0, costCents - paidCostCents);
+  const profitCents = receivableCents - costCents;
+  const profitRate = receivableCents > 0
+    ? Number(((profitCents / receivableCents) * 100).toFixed(2))
+    : 0;
+
+  // 提取常规项目交付日期（YYYY-MM-DD）
+  const rawDate = project.latestServiceDate || project.startDate || project.completionTime || (project.period && project.period[1]);
+  let serviceDate = '';
+  if (rawDate) {
+    const raw = rawDate.$date || rawDate;
+    const matched = String(raw).match(/^\d{4}-\d{2}-\d{2}/);
+    if (matched) serviceDate = matched[0];
+    else {
+      const parsed = new Date(raw);
+      if (!Number.isNaN(parsed.getTime())) serviceDate = getBeijingToday(parsed.getTime());
+    }
+  }
+  if (!serviceDate) serviceDate = getServerDateOnly();
+
+  const mergedVoucherIds = Array.from(new Set([
+    ...(Array.isArray(voucherFileIds) ? voucherFileIds : []),
+    ...(Array.isArray(project.vouchers) ? project.vouchers : [])
+  ].filter(Boolean)));
+  const completionImageFileIds = Array.isArray(project.completionImageFileIds)
+    ? Array.from(new Set(project.completionImageFileIds.filter(Boolean)))
+    : [];
+
+  return {
+    serviceDate,
+    scene: project.scene || 'daily_maintenance',
+    content: String(project.name || '').trim() || SERVICE_SCENE_LABELS[project.scene] || '日常维护',
+    costs: normalizedCosts,
+    voucherFileIds: mergedVoucherIds,
+    completionImageFileIds,
+    receivableCents,
+    receivedCents,
+    unreceivedCents,
+    costCents,
+    paidCostCents,
+    unpaidCostCents,
+    profitCents,
+    profitRate,
+    isSettled: unreceivedCents === 0
+  };
+}
+
+/**
+ * 合并前数据预览接口：返回汇总指标、逐条待合并明细、附件统计及同客户已有长期项目
+ * @param {Object} params { projectIds }
+ * @param {Object} access 当前用户数据域上下文
+ */
+async function previewMergeNormalToLongTerm(params, access) {
+  try {
+    const validated = await validateMergeSourceProjects(params && params.projectIds, access);
+    if (validated.error) return validated.error;
+    const { projectIds, projects, existingLongTermProjects, sourceClient } = validated;
+
+    if (projects.length < 2 && !existingLongTermProjects.length) {
+      return { code: 400, message: '新建长期项目至少需要选择 2 个同一客户的常规项目' };
+    }
+
+    const [vouchers, contracts, previews, cases, quotations] = await Promise.all([
+      getRecordsByValues('project_vouchers', 'projectId', projectIds),
+      getRecordsByValues('project_contracts', 'projectId', projectIds),
+      getRecordsByValues('project_previews', 'projectId', projectIds),
+      getRecordsByValues('project_cases', 'projectId', projectIds),
+      getRecordsByValues('project_quotations', 'projectId', projectIds)
+    ]);
+
+    const vouchersByProject = new Map();
+    vouchers.forEach((v) => {
+      const pid = String(v.projectId || '');
+      if (!vouchersByProject.has(pid)) vouchersByProject.set(pid, []);
+      if (v.fileId) vouchersByProject.get(pid).push(v.fileId);
+    });
+    const countByProject = (list) => {
+      const map = new Map();
+      list.forEach((item) => {
+        const pid = String(item.projectId || '');
+        map.set(pid, (map.get(pid) || 0) + 1);
+      });
+      return map;
+    };
+    const contractCountMap = countByProject(contracts);
+    const previewCountMap = countByProject(previews);
+    const caseCountMap = countByProject(cases);
+    const quotationCountMap = countByProject(quotations);
+
+    let totalAmountCents = 0;
+    let totalReceivedCents = 0;
+    let totalUnreceivedCents = 0;
+    let totalCostCents = 0;
+    let totalPaidCostCents = 0;
+    let totalUnpaidCostCents = 0;
+    let totalVouchers = 0;
+    let totalCompletionImages = 0;
+
+    const items = projects.map((project) => {
+      const converted = buildConvertedServiceRecord(project, vouchersByProject.get(project._id) || []);
+      totalAmountCents += converted.receivableCents;
+      totalReceivedCents += converted.receivedCents;
+      totalUnreceivedCents += converted.unreceivedCents;
+      totalCostCents += converted.costCents;
+      totalPaidCostCents += converted.paidCostCents;
+      totalUnpaidCostCents += converted.unpaidCostCents;
+      totalVouchers += converted.voucherFileIds.length;
+      totalCompletionImages += converted.completionImageFileIds.length;
+
+      return {
+        id: project._id,
+        name: project.name || converted.content,
+        serviceDate: converted.serviceDate,
+        scene: converted.scene,
+        sceneLabel: SERVICE_SCENE_LABELS[converted.scene] || converted.scene,
+        content: converted.content,
+        status: project.status || 'completed',
+        statusLabel: PROJECT_STATUS_LABELS[project.status] || project.statusLabel || '已交付',
+        amount: centsToMoney(converted.receivableCents),
+        receivedAmount: centsToMoney(converted.receivedCents),
+        unreceivedAmount: centsToMoney(converted.unreceivedCents),
+        costAmount: centsToMoney(converted.costCents),
+        paidCostAmount: centsToMoney(converted.paidCostCents),
+        unpaidCostAmount: centsToMoney(converted.unpaidCostCents),
+        profitAmount: centsToMoney(converted.profitCents),
+        profitRate: converted.profitRate,
+        costsCount: converted.costs.length,
+        voucherCount: converted.voucherFileIds.length,
+        completionImageCount: converted.completionImageFileIds.length,
+        contractCount: contractCountMap.get(project._id) || 0,
+        previewCount: previewCountMap.get(project._id) || 0,
+        caseCount: caseCountMap.get(project._id) || 0,
+        quotationCount: quotationCountMap.get(project._id) || 0
+      };
+    }).sort((a, b) => b.serviceDate.localeCompare(a.serviceDate) || String(b.id).localeCompare(String(a.id)));
+
+    const totalProfitCents = totalAmountCents - totalCostCents;
+    const profitRate = totalAmountCents > 0
+      ? Number(((totalProfitCents / totalAmountCents) * 100).toFixed(2))
+      : 0;
+    const canCreateNew = projects.length >= 2;
+    const defaultMode = existingLongTermProjects.length > 0
+      ? MERGE_MODE.MERGE_INTO_EXISTING
+      : MERGE_MODE.CREATE_NEW;
+
+    return {
+      code: 0,
+      message: '预览查询成功',
+      data: {
+        sourceClient,
+        items,
+        existingLongTermProjects,
+        canCreateNew,
+        defaultMode,
+        defaultTargetProjectId: existingLongTermProjects[0] ? existingLongTermProjects[0].id : '',
+        selectedSummary: {
+          count: items.length,
+          totalAmount: centsToMoney(totalAmountCents),
+          receivedAmount: centsToMoney(totalReceivedCents),
+          unreceivedAmount: centsToMoney(totalUnreceivedCents),
+          totalCost: centsToMoney(totalCostCents),
+          paidCost: centsToMoney(totalPaidCostCents),
+          unpaidCost: centsToMoney(totalUnpaidCostCents),
+          profitAmount: centsToMoney(totalProfitCents),
+          profitRate,
+          totalVouchers,
+          totalCompletionImages,
+          totalContracts: contracts.length,
+          totalPreviews: previews.length,
+          totalCases: cases.length,
+          totalQuotations: quotations.length
+        }
+      }
+    };
+  } catch (error) {
+    console.error('预览合并常规项目失败:', error);
+    return { code: 500, message: `预览失败：${error.message || '请稍后重试'}`, error: error.message };
+  }
+}
+
+/**
+ * 执行多个常规项目合并为一个长期项目（支持新建或并入已有长期项目，支持客户重命名并写入客户表，带完整失败回滚）
+ * @param {Object} params { projectIds, mode, targetProjectId, targetName, confirmClientRename }
+ * @param {Object} currentUser 当前超级管理员用户
+ * @param {Object} access 当前用户数据域上下文
+ */
+async function mergeNormalToLongTerm(params, currentUser, access) {
+  const validated = await validateMergeSourceProjects(params && params.projectIds, access);
+  if (validated.error) return validated.error;
+  const { projectIds, projects, existingLongTermProjects, sourceClient } = validated;
+
+  const mode = params && params.mode === MERGE_MODE.MERGE_INTO_EXISTING
+    ? MERGE_MODE.MERGE_INTO_EXISTING
+    : MERGE_MODE.CREATE_NEW;
+  const targetProjectId = String((params && params.targetProjectId) || '').trim();
+  const targetName = String((params && params.targetName) || sourceClient.name).trim().slice(0, 80);
+  const confirmClientRename = Boolean(params && params.confirmClientRename);
+
+  if (!targetName || !isSafeInput(targetName)) {
+    return { code: 400, message: '请输入有效的长期项目名称（不含非法字符）' };
+  }
+  if (mode === MERGE_MODE.CREATE_NEW && projects.length < 2) {
+    return { code: 400, message: '新建长期项目至少需要选择 2 个同一客户的常规项目' };
+  }
+
+  let existingTargetDoc = null;
+  if (mode === MERGE_MODE.MERGE_INTO_EXISTING) {
+    if (!targetProjectId) return { code: 400, message: '请选择要并入的目标长期项目' };
+    const allowedTarget = existingLongTermProjects.find(item => item.id === targetProjectId);
+    if (!allowedTarget) {
+      return { code: 404, message: '目标长期项目不存在或不属于同一客户' };
+    }
+    const targetRes = await db.collection('projects')
+      .where({ _id: targetProjectId, dataScope: access.dataScope, type: 'long_term' })
+      .limit(1)
+      .get();
+    existingTargetDoc = (targetRes.data || [])[0] || null;
+    if (!existingTargetDoc) return { code: 404, message: '目标长期项目不存在或已删除' };
+  }
+
+  const isRenamed = targetName !== sourceClient.name;
+  if (isRenamed && !confirmClientRename) {
+    return { code: 400, message: '您修改了客户名称，请先确认是否同步修改并写入新客户名称' };
+  }
+
+  // 解析/创建目标客户快照：若名称修改且客户库中无该活跃客户，则自动新增一条客户记录
+  let createdClientId = '';
+  let finalClient = {
+    clientId: sourceClient.clientId,
+    client: sourceClient.name,
+    role: sourceClient.role || 'customer',
+    source: sourceClient.source || 'old_client',
+    clientSnapshotVersion: 1
+  };
+  let sourceClientDoc = null;
+  if (sourceClient.clientId) {
+    const snap = await applyCanonicalClientSnapshot({ clientId: sourceClient.clientId });
+    if (!snap.error && snap.client) {
+      sourceClientDoc = snap.client;
+      finalClient = {
+        clientId: snap.params.clientId,
+        client: snap.params.client,
+        role: snap.params.role || finalClient.role,
+        source: snap.params.source || finalClient.source,
+        clientSnapshotVersion: snap.params.clientSnapshotVersion || 1
+      };
+    }
+  }
+
+  if (isRenamed) {
+    const _ = db.command;
+    const normalizedTarget = targetName.trim().toLowerCase();
+    const clientScopeWhere = access.dataScope === DATA_SCOPE.REAL
+      ? _.or([
+        { dataScope: DATA_SCOPE.REAL },
+        { dataScope: _.exists(false) },
+        { dataScope: '' },
+        { dataScope: null }
+      ])
+      : { dataScope: access.dataScope };
+    const allClients = await fetchAllRecords(clientScopeWhere, null, 'clients');
+    const matchedClient = allClients.find(c => (
+      c.status !== 'deleted'
+      && c.status !== 'deleting'
+      && (String(c.normalizedName || '').trim().toLowerCase() === normalizedTarget
+        || String(c.name || '').trim().toLowerCase() === normalizedTarget)
+    ));
+    if (matchedClient) {
+      finalClient = {
+        clientId: matchedClient._id,
+        client: String(matchedClient.name || targetName).trim(),
+        role: String(matchedClient.roleCode || matchedClient.role || finalClient.role || 'customer').trim(),
+        source: String(matchedClient.source || finalClient.source || 'old_client').trim(),
+        clientSnapshotVersion: Math.max(1, Number(matchedClient.version) || 1)
+      };
+    } else {
+      const inheritedRole = finalClient.role || 'customer';
+      const inheritedSource = finalClient.source || 'old_client';
+      const newClientRes = await db.collection('clients').add({
+        data: {
+          name: targetName,
+          normalizedName: normalizedTarget,
+          phone: String((sourceClientDoc && sourceClientDoc.phone) || '').trim(),
+          companyName: String((sourceClientDoc && sourceClientDoc.companyName) || '').trim(),
+          role: inheritedRole,
+          roleCode: inheritedRole,
+          source: inheritedSource,
+          paymentCycle: String((sourceClientDoc && sourceClientDoc.paymentCycle) || '').trim(),
+          description: `合并长期项目时新增（原客户：${sourceClient.name}）`,
+          status: 'active',
+          dataScope: access.dataScope,
+          version: 1,
+          createdBy: currentUser.id || currentUser._id || '',
+          createdByName: currentUser.nickname || currentUser.username || '管理员',
+          createdAt: db.serverDate(),
+          updateTime: db.serverDate()
+        }
+      });
+      createdClientId = newClientRes._id;
+      finalClient = {
+        clientId: createdClientId,
+        client: targetName,
+        role: inheritedRole,
+        source: inheritedSource,
+        clientSnapshotVersion: 1
+      };
+    }
+  }
+
+  // 读取待迁移的发票凭证与关联表记录
+  const vouchers = await getRecordsByValues('project_vouchers', 'projectId', projectIds);
+  const vouchersByProject = new Map();
+  vouchers.forEach((v) => {
+    const pid = String(v.projectId || '');
+    if (!vouchersByProject.has(pid)) vouchersByProject.set(pid, []);
+    if (v.fileId) vouchersByProject.get(pid).push(v.fileId);
+  });
+
+  const relatedByCollection = await Promise.all(MERGE_REBIND_COLLECTIONS.map(async (collectionName) => ({
+    collectionName,
+    records: await getRecordsByValues(collectionName, 'projectId', projectIds)
+  })));
+
+  const convertedEntries = projects.map((project) => ({
+    sourceProject: project,
+    converted: buildConvertedServiceRecord(project, vouchersByProject.get(project._id) || [])
+  }));
+  const sortedDates = convertedEntries.map(e => e.converted.serviceDate).filter(Boolean).sort();
+  const earliestDate = sortedDates[0] || getServerDateOnly();
+  const latestDate = sortedDates[sortedDates.length - 1] || earliestDate;
+
+  // 记录变更轨迹用于异常回滚
+  let createdProjectId = '';
+  let finalProjectId = mode === MERGE_MODE.MERGE_INTO_EXISTING ? existingTargetDoc._id : '';
+  const createdRecordIds = [];
+  const reboundDocs = [];
+  let updatedExistingTarget = false;
+  let updatedExistingRecordClientDocs = [];
+  const baseRecordsBeforeMerge = mode === MERGE_MODE.MERGE_INTO_EXISTING
+    ? await fetchAllRecords({ projectId: existingTargetDoc._id, dataScope: access.dataScope })
+    : [];
+
+  try {
+    const nowIso = new Date().toISOString();
+    // 1. 创建新长期项目或更新已有长期项目归属信息
+    if (mode === MERGE_MODE.CREATE_NEW) {
+      const sample = projects[0];
+      const newProjectData = {
+        name: targetName,
+        type: 'long_term',
+        typeLabel: '长期',
+        status: 'in_cooperation',
+        statusLabel: '合作中',
+        dataScope: access.dataScope,
+        clientId: finalClient.clientId,
+        client: finalClient.client,
+        role: finalClient.role,
+        clientRole: finalClient.role,
+        source: finalClient.source,
+        clientSource: finalClient.source,
+        clientSnapshotVersion: finalClient.clientSnapshotVersion,
+        scene: sample.scene || 'daily_maintenance',
+        startDate: earliestDate,
+        completedTime: latestDate,
+        latestServiceDate: latestDate,
+        period: [earliestDate, latestDate],
+        staffCount: Number(sample.staffCount) || 1,
+        desc: `由 ${projects.length} 个常规项目合并生成`,
+        costs: [],
+        subProjects: [],
+        amount: 0,
+        receivedAmount: 0,
+        unreceivedAmount: 0,
+        payableAmount: 0,
+        paidAmount: 0,
+        costAmount: 0,
+        profitAmount: 0,
+        profitRate: 0,
+        serviceRecordsCount: 0,
+        amountEditCount: 0,
+        mergedFromProjectIds: projectIds,
+        creationChannel: CREATION_CHANNEL.MINIPROGRAM,
+        creationChannelLabel: getCreationChannelLabel(CREATION_CHANNEL.MINIPROGRAM),
+        creatorId: currentUser.id || currentUser._id || '',
+        creatorName: currentUser.nickname || currentUser.username || '管理员',
+        createdAt: nowIso,
+        createTime: db.serverDate(),
+        updateTime: db.serverDate()
+      };
+      const addProjRes = await db.collection('projects').add({ data: newProjectData });
+      createdProjectId = addProjRes._id;
+      finalProjectId = createdProjectId;
+    } else {
+      const mergedIds = Array.from(new Set([
+        ...(Array.isArray(existingTargetDoc.mergedFromProjectIds) ? existingTargetDoc.mergedFromProjectIds : []),
+        ...projectIds
+      ]));
+      const targetPatch = {
+        mergedFromProjectIds: mergedIds,
+        updateTime: db.serverDate()
+      };
+      const existingStart = String(existingTargetDoc.startDate || '').slice(0, 10);
+      const existingLatest = String(existingTargetDoc.latestServiceDate || '').slice(0, 10);
+      if (!existingStart || earliestDate < existingStart) targetPatch.startDate = earliestDate;
+      if (!existingLatest || latestDate > existingLatest) targetPatch.latestServiceDate = latestDate;
+      if (isRenamed) {
+        targetPatch.name = targetName;
+        targetPatch.client = finalClient.client;
+        targetPatch.clientId = finalClient.clientId;
+        targetPatch.role = finalClient.role;
+        targetPatch.clientRole = finalClient.role;
+        targetPatch.source = finalClient.source;
+        targetPatch.clientSource = finalClient.source;
+        targetPatch.clientSnapshotVersion = finalClient.clientSnapshotVersion;
+      }
+      await db.collection('projects').doc(finalProjectId).update({ data: targetPatch });
+      updatedExistingTarget = true;
+
+      // 若并入已有长期项目且修改了客户名，同步更新该项目既有服务记录上的客户名称
+      if (isRenamed && baseRecordsBeforeMerge.length) {
+        updatedExistingRecordClientDocs = baseRecordsBeforeMerge.map(r => ({
+          id: r._id,
+          clientId: r.clientId || '',
+          clientName: r.clientName || ''
+        }));
+        for (const r of baseRecordsBeforeMerge) {
+          await db.collection(SERVICE_RECORDS_COLLECTION).doc(r._id).update({
+            data: {
+              clientId: finalClient.clientId,
+              clientName: finalClient.client,
+              updatedAt: db.serverDate()
+            }
+          });
+        }
+      }
+    }
+
+    // 2. 逐条写入服务记录（包含独立的 completionImageFileIds 完工图字段）
+    for (const entry of convertedEntries) {
+      const { sourceProject, converted } = entry;
+      const recordDoc = {
+        projectId: finalProjectId,
+        sourceProjectId: sourceProject._id,
+        dataScope: access.dataScope,
+        serviceDate: converted.serviceDate,
+        scene: converted.scene,
+        content: converted.content,
+        clientId: finalClient.clientId,
+        clientName: finalClient.client,
+        clientPhone: '',
+        clientCompany: '',
+        costs: converted.costs,
+        costAmount: centsToMoney(converted.costCents),
+        voucherFileIds: converted.voucherFileIds,
+        completionImageFileIds: converted.completionImageFileIds,
+        receivableAmount: centsToMoney(converted.receivableCents),
+        receivedAmount: centsToMoney(converted.receivedCents),
+        unreceivedAmount: centsToMoney(converted.unreceivedCents),
+        isSettled: converted.isSettled,
+        createdAt: sourceProject.createTime || db.serverDate(),
+        createdTimestamp: sourceProject.createdAt ? (new Date(sourceProject.createdAt).getTime() || Date.now()) : Date.now(),
+        createdBy: currentUser.id || currentUser._id || '',
+        createdByName: currentUser.nickname || currentUser.username || '管理员'
+      };
+      const addRecRes = await db.collection(SERVICE_RECORDS_COLLECTION).add({ data: recordDoc });
+      createdRecordIds.push(addRecRes._id);
+    }
+
+    // 3. 改绑合同、预览图、案例、报价、变更记录与通知的 projectId
+    for (const group of relatedByCollection) {
+      for (const doc of group.records) {
+        await db.collection(group.collectionName).doc(doc._id).update({
+          data: {
+            projectId: finalProjectId,
+            updateTime: db.serverDate()
+          }
+        });
+        reboundDocs.push({ collectionName: group.collectionName, id: doc._id, oldProjectId: doc.projectId });
+      }
+    }
+
+    // 4. 重算目标长期项目财务数据，并做合并前后金额守恒校验
+    const updatedProject = await recalculateLongTermProjectFinancials(finalProjectId);
+    const expectedAddedAmountCents = convertedEntries.reduce((s, e) => s + e.converted.receivableCents, 0);
+    const expectedAddedCostCents = convertedEntries.reduce((s, e) => s + e.converted.costCents, 0);
+    const baseAmountCents = baseRecordsBeforeMerge.reduce((s, r) => s + moneyToCents(r.receivableAmount || 0), 0);
+    const baseCostCents = baseRecordsBeforeMerge.reduce((s, r) => s + moneyToCents(r.costAmount || 0), 0);
+    const initialContractCents = existingTargetDoc
+      ? moneyToCents(existingTargetDoc.initialContractAmount || existingTargetDoc.contractTotalAmount || 0)
+      : 0;
+    const expectedFinalAmountCents = Math.max(initialContractCents, initialContractCents + baseAmountCents + expectedAddedAmountCents);
+    const expectedFinalCostCents = baseCostCents + expectedAddedCostCents;
+    if (
+      !updatedProject
+      || moneyToCents(updatedProject.amount) !== expectedFinalAmountCents
+      || moneyToCents(updatedProject.costAmount) !== expectedFinalCostCents
+    ) {
+      throw new Error('合并后金额守恒校验未通过，已自动取消本次合并');
+    }
+
+    // 5. 全部核对无误后，再清理原常规项目文档及已迁入服务记录的 project_vouchers 文档（不删云文件）
+    await removeRecords('project_vouchers', vouchers);
+    await removeRecords('projects', projects);
+
+    // 记录操作审计日志（失败不影响主流程）
+    try {
+      await db.collection('operation_logs').add({
+        data: {
+          user_id: currentUser.id || currentUser._id || '',
+          username: currentUser.username || '',
+          nickname: currentUser.nickname || '',
+          action: 'merge_normal_to_long_term',
+          module: 'project',
+          target_id: finalProjectId,
+          detail: {
+            mode,
+            sourceProjectIds: projectIds,
+            sourceClientName: sourceClient.name,
+            targetName,
+            clientRenamed: isRenamed,
+            createdClientId
+          },
+          dataScope: access.dataScope,
+          create_timestamp: Date.now(),
+          create_time: db.serverDate()
+        }
+      });
+    } catch (logErr) {
+      console.warn('记录合并审计日志失败:', logErr);
+    }
+
+    return {
+      code: 0,
+      message: mode === MERGE_MODE.MERGE_INTO_EXISTING ? '已成功并入长期项目' : '已成功合并为长期项目',
+      data: {
+        projectId: finalProjectId,
+        mode,
+        mergedCount: projects.length,
+        clientRenamed: isRenamed,
+        createdNewClient: Boolean(createdClientId),
+        project: updatedProject
+      }
+    };
+  } catch (err) {
+    console.error('合并常规项目失败，开始回滚:', err);
+    // 按逆序回滚本次新建与改绑的数据，防止出现重复统计
+    for (const item of reboundDocs.reverse()) {
+      await db.collection(item.collectionName).doc(item.id).update({
+        data: { projectId: item.oldProjectId }
+      }).catch(() => {});
+    }
+    for (const recId of createdRecordIds) {
+      await db.collection(SERVICE_RECORDS_COLLECTION).doc(recId).remove().catch(() => {});
+    }
+    if (createdProjectId) {
+      await db.collection('projects').doc(createdProjectId).remove().catch(() => {});
+    } else if (updatedExistingTarget && existingTargetDoc) {
+      await db.collection('projects').doc(existingTargetDoc._id).update({
+        data: {
+          name: existingTargetDoc.name,
+          client: existingTargetDoc.client,
+          clientId: existingTargetDoc.clientId || '',
+          role: existingTargetDoc.role || '',
+          clientRole: existingTargetDoc.clientRole || existingTargetDoc.role || '',
+          source: existingTargetDoc.source || '',
+          clientSource: existingTargetDoc.clientSource || existingTargetDoc.source || '',
+          clientSnapshotVersion: existingTargetDoc.clientSnapshotVersion || 1,
+          mergedFromProjectIds: existingTargetDoc.mergedFromProjectIds || []
+        }
+      }).catch(() => {});
+      for (const oldRec of updatedExistingRecordClientDocs) {
+        await db.collection(SERVICE_RECORDS_COLLECTION).doc(oldRec.id).update({
+          data: { clientId: oldRec.clientId, clientName: oldRec.clientName }
+        }).catch(() => {});
+      }
+      await recalculateLongTermProjectFinancials(existingTargetDoc._id).catch(() => {});
+    }
+    if (createdClientId) {
+      await db.collection('clients').doc(createdClientId).remove().catch(() => {});
+    }
+    const errMsg = String(err && err.message || '');
+    if (/E11000|duplicate key/i.test(errMsg)) {
+      return { code: 409, message: '合并失败：数据库存在同日唯一索引冲突，请先将 project_service_records 的 idx_project_date 改为普通索引后重试' };
+    }
+    return { code: 500, message: `合并失败：${errMsg || '请稍后重试'}`, error: errMsg };
   }
 }
 

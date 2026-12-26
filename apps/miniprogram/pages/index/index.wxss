@@ -81,9 +81,12 @@ page { background: #F4F7F6; }
   background: #f5f8ff;
 }
 .selection-cancel { color: #5f6368; font-size: 28rpx; }
-.selection-count { color: #002045; font-size: 30rpx; font-weight: 700; }
-.selection-action { color: #1a365d; font-size: 28rpx; font-weight: 600; }
-.selection-delete { color: #c62828; font-size: 28rpx; font-weight: 700; }
+.selection-count { color: #002045; font-size: 28rpx; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.selection-client-hint { color: #187a68; font-size: 24rpx; font-weight: 600; }
+.selection-action { color: #1a365d; font-size: 28rpx; font-weight: 600; flex-shrink: 0; }
+.selection-merge { color: #187a68; font-size: 28rpx; font-weight: 700; flex-shrink: 0; }
+.selection-merge.disabled { color: #b0b4b9; }
+.selection-delete { color: #c62828; font-size: 28rpx; font-weight: 700; flex-shrink: 0; }
 .selection-delete.disabled { color: #b0b4b9; }
 
 /* 搜索与二级筛选面板 */
@@ -162,6 +165,23 @@ page { background: #F4F7F6; }
 }
 .sort-text { overflow: hidden; line-height: 1; text-overflow: ellipsis; white-space: nowrap; }
 
+.merge-chip {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 6rpx;
+  height: 72rpx;
+  padding: 0 22rpx;
+  margin-left: auto;
+  border: 2rpx solid #bfe8de;
+  border-radius: 999rpx;
+  background: #eaf7f4;
+  color: #187a68;
+  font-size: 24rpx;
+  font-weight: 700;
+  box-sizing: border-box;
+}
+
 /* 二级状态胶囊 */
 .status-tabs {
   display: flex;
@@ -205,6 +225,7 @@ page { background: #F4F7F6; }
 .project-card.selecting { transition: border-color .15s ease, background .15s ease; }
 .project-card.selected { border-color: #1a365d; background: #f5f8ff; box-shadow: 0 8rpx 24rpx rgba(26,54,93,.1); }
 .project-card.selected.closed-card { opacity: 1; }
+.project-card.merge-disabled { opacity: .4; }
 .card-accent { height: 7rpx; background: #d6e3ff; }
 .card-accent.longterm-accent { background: linear-gradient(90deg, #6366f1, #3b82f6); }
 .closed-card { opacity: .82; }

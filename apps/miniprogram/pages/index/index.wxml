@@ -31,9 +31,18 @@
 
     <view class="selection-toolbar" wx:if="{{selectionMode}}">
       <view class="selection-cancel" bindtap="cancelProjectSelection">取消</view>
-      <view class="selection-count">已选择 {{selectedIds.length}} 个</view>
-      <view class="selection-action" bindtap="toggleSelectAllProjects">{{allSelected ? '取消全选' : (projectType ? '全选' : '全选常规项目')}}</view>
-      <view class="selection-delete {{selectedIds.length && !deleting ? '' : 'disabled'}}" bindtap="deleteSelectedProjects">删除</view>
+      <view class="selection-count">
+        <text>已选 {{selectedIds.length}} 个</text>
+        <text class="selection-client-hint" wx:if="{{mergeMode && mergeClientName}}">（{{mergeClientName}}）</text>
+      </view>
+      <block wx:if="{{mergeMode}}">
+        <view class="selection-merge {{selectedIds.length && !deleting ? '' : 'disabled'}}" bindtap="goToMergeReview">下一步核对</view>
+      </block>
+      <block wx:else>
+        <view class="selection-action" bindtap="toggleSelectAllProjects">{{allSelected ? '取消全选' : (projectType ? '全选' : '全选常规项目')}}</view>
+        <view class="selection-merge {{selectedIds.length && !deleting ? '' : 'disabled'}}" wx:if="{{projectType === 'normal'}}" bindtap="goToMergeReview">合并</view>
+        <view class="selection-delete {{selectedIds.length && !deleting ? '' : 'disabled'}}" bindtap="deleteSelectedProjects">删除</view>
+      </block>
     </view>
   </view>
 
@@ -67,6 +76,12 @@
         <text class="sort-text">{{sortText}}</text>
         <t-icon name="chevron-down" size="24rpx" color="{{sortValue ? '#ffffff' : '#002045'}}" />
       </view>
+
+      <!-- 常规项目 tab 下支持超管进入多选合并为长期项目 -->
+      <view class="merge-chip" wx:if="{{isSuperAdmin && projectType === 'normal'}}" bindtap="startMergeSelection">
+        <t-icon name="repeat" size="26rpx" color="#187a68" />
+        <text>合并长期</text>
+      </view>
     </view>
 
     <!-- 二级状态过滤胶囊（仅在选择了常规项目或长期合作时展示） -->
@@ -89,7 +104,7 @@
   </view>
 
   <view class="project-list">
-    <view wx:for="{{projects}}" wx:key="_id" class="project-card {{item.isLongTerm ? 'longterm-card' : ''}} {{item.isClosed ? 'closed-card' : ''}} {{selectionMode && !item.isServiceRecord ? 'selecting' : ''}} {{item.selected ? 'selected' : ''}}" data-id="{{item._id}}" data-record-id="{{item.recordId}}" data-project-id="{{item.projectId}}" bindtap="openProject" bindlongpress="enterProjectSelection">
+    <view wx:for="{{projects}}" wx:key="_id" class="project-card {{item.isLongTerm ? 'longterm-card' : ''}} {{item.isClosed ? 'closed-card' : ''}} {{selectionMode && !item.isServiceRecord ? 'selecting' : ''}} {{item.selected ? 'selected' : ''}} {{item.mergeDisabled ? 'merge-disabled' : ''}}" data-id="{{item._id}}" data-record-id="{{item.recordId}}" data-project-id="{{item.projectId}}" bindtap="openProject" bindlongpress="enterProjectSelection">
       <view class="card-accent {{item.isLongTerm ? 'longterm-accent' : ''}}"></view>
       <view class="card-body">
         <view class="project-meta">

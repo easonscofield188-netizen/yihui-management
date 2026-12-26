@@ -331,6 +331,7 @@ Page({
         ? rec.voucherFileIds
         : (Array.isArray(rec.vouchers) ? rec.vouchers : []);
       recFiles.forEach((f) => f && allFileIds.add(f));
+      (Array.isArray(rec.completionImageFileIds) ? rec.completionImageFileIds : []).forEach((f) => f && allFileIds.add(f));
       (rec.costs || []).forEach((c) => {
         (c.voucherFileIds || []).forEach((f) => f && allFileIds.add(f));
       });
@@ -379,6 +380,10 @@ Page({
       }
 
       const voucherUrls = fileIds.map((fid) => urlMap[fid] || fid).filter(Boolean);
+      const completionImageFileIds = Array.isArray(rec.completionImageFileIds)
+        ? rec.completionImageFileIds.filter(Boolean)
+        : [];
+      const completionImageUrls = completionImageFileIds.map((fid) => urlMap[fid] || fid).filter(Boolean);
       const rawContent = String(rec.content || rec.scene || "日常维护").trim();
       const displayContent = SCENE_NAME_MAP[rawContent] || rawContent;
 
@@ -388,6 +393,8 @@ Page({
         displayContent,
         voucherUrls,
         voucherFileIds: fileIds,
+        completionImageUrls,
+        completionImageFileIds,
         costAmountText: money(rec.costAmount),
         receivableText: money(rec.receivableAmount),
         receivedText: money(rec.receivedAmount),

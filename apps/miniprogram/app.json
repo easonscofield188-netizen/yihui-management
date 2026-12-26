@@ -8,6 +8,7 @@
     "pages/project-create-step4/index",
     "pages/project-detail/index",
     "pages/project-edit/index",
+    "pages/project-merge/index",
     "pages/account-create/index",
     "pages/account-manage/index",
     "pages/password-change/index",
